@@ -2,6 +2,7 @@
    Mât 3D interactif (modèle réel du bateau), plan des places, parcours de don, base de la générosité. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createSea, swellAt, SEA_Y } from './mer.js';
 import { UltraHDRLoader } from 'three/addons/loaders/UltraHDRLoader.js';
 
 const $ = id => document.getElementById(id);
@@ -159,14 +160,14 @@ function gridGeom(P, N, UV, nr, nc) {
 /* =====================================================================  scène */
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = CFG.exposition ?? 1.0;   // « Neutral » garde les rouges de la décoration
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(36, 1, 0.03, 20000), FOV0 = camera.fov;
 /* ---------- ciel : HDRI « Kloofendal 48d partly cloudy (pure sky) », Poly Haven, CC0 (le ciel du live et du simulateur)
    Fond, lumière d'ambiance du bateau (environnement), reflets de la mer. Le soleil de la scène est celui de l'image. */
 const tl = new THREE.TextureLoader();
-const SKY_YAW = THREE.MathUtils.degToRad(CFG.ciel_rotation ?? 128);        // tourne le ciel : le soleil éclaire les noms du flanc bâbord
+const SKY_YAW = THREE.MathUtils.degToRad(CFG.ciel_rotation ?? 0);        // tourne le ciel : le soleil, par l'avant bâbord, éclaire les noms de ce flanc
 let skyHDR = null, skyLDR = false;
 try { skyHDR = await new UltraHDRLoader().setDataType(THREE.HalfFloatType).loadAsync('assets/ciel-4k.jpg'); }
 catch (e) { skyHDR = await tl.loadAsync('assets/sky.jpg'); skyHDR.colorSpace = THREE.SRGBColorSpace; skyLDR = true; }
@@ -182,104 +183,51 @@ const sunDir = (() => {
 })();
 const SKY_GLSL = `uniform sampler2D sky; uniform float skyYaw, skyGain;
   vec3 skyAt(vec3 d){ float c = cos(-skyYaw), s = sin(-skyYaw); d = vec3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
-    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1., 1.)) * 0.31830988 + 0.5); return texture2D(sky, uv).rgb * skyGain; }`;
-const skyU = () => ({ sky: { value: skyHDR }, skyYaw: { value: SKY_YAW }, skyGain: { value: skyLDR ? 1.0 : 0.9 } });
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1., 1.)) * 0.31830988 + 0.5); vec3 k = texture2D(sky, uv).rgb * skyGain; float y = max(d.y, 0.);
+    k *= mix(vec3(1.), vec3(.93, 1.02, 1.12), (1. - smoothstep(.2, .9, k.r)));                       // bleus un peu plus francs
+    return mix(k, vec3(.60, .74, .88), exp(-y * 9.) * .62); }`;
+const skyU = () => ({ sky: { value: skyHDR }, skyYaw: { value: SKY_YAW }, skyGain: { value: skyLDR ? 1.0 : 1.12 } });
 const mkDome = () => { const m = new THREE.Mesh(new THREE.SphereGeometry(9000, 64, 32), new THREE.ShaderMaterial({ uniforms: skyU(), side: THREE.BackSide, depthWrite: false,
   vertexShader: 'varying vec3 vD; void main(){ vD = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vD, 1.); }',
   fragmentShader: SKY_GLSL + `varying vec3 vD; void main(){ vec3 d = normalize(vD); d.y = max(d.y, 0.002); gl_FragColor = vec4(skyAt(d), 1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }` })); m.renderOrder = -1; m.frustumCulled = false; return m; };
-scene.add(mkDome());
+const dome = mkDome(); scene.add(dome);
 const envScene = new THREE.Scene(); envScene.add(mkDome());
-const envSea = new THREE.Mesh(new THREE.CircleGeometry(5000, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0b2c44, toneMapped: false }));
+const envSea = new THREE.Mesh(new THREE.CircleGeometry(5000, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x12384f, toneMapped: false }));
 envSea.position.y = -2; envScene.add(envSea);
 const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }); const cubeCam = new THREE.CubeCamera(0.5, 20000, cubeRT); cubeCam.position.set(0, 15, 0); cubeCam.update(renderer, envScene);
 const ENV = cubeRT.texture;
-{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(cubeRT.texture).texture; scene.environmentIntensity = 0.85; pm.dispose(); }
-const sun = new THREE.DirectionalLight(0xfff1de, 2.6); sun.position.copy(sunDir).multiplyScalar(60); scene.add(sun);
-if (!isMobile()) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 26, bottom: -22, near: 10, far: 130 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.target.position.set(0, 8, 0); scene.add(sun.target); }
-const fill = new THREE.DirectionalLight(0xdfe9ff, 0.55); fill.position.set(-35, 22, 10); scene.add(fill);
-scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x2a4a64, 0.75)); scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(cubeRT.texture).texture; scene.environmentIntensity = 0.72; pm.dispose(); }
+const sun = new THREE.DirectionalLight(0xfff0da, 2.45); sun.position.copy(sunDir).multiplyScalar(60); scene.add(sun);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = isMobile() ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; sun.castShadow = true; { const n = isMobile() ? 1024 : 2048; sun.shadow.mapSize.set(n, n); }
+Object.assign(sun.shadow.camera, { left: -21, right: 21, top: 24, bottom: -20, near: 10, far: 140 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.target.position.set(0, 10, 0); sun.position.y += 10; scene.add(sun.target);
+const fill = new THREE.DirectionalLight(0xcfe0ff, 0.35); fill.position.set(-35, 14, -18); scene.add(fill);     // lumière renvoyée par le ciel, côté ombre
+scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x2a5a74, 0.35));
 
-/* ---------- mer : houle de Gerstner (huit trains de vagues, « belle brise, mer formée »), reflets du ciel, écume des crêtes,
-   sillage et vague d'étrave. Libre de droits (Water Pro, sous licence commerciale, ne peut pas aller dans un dépôt public).
-   La grille, dense sous la caméra, la suit ; la houle s'apaise près de la coque (le bateau ne monte pas sur les vagues). */
-const wn = await tl.loadAsync('assets/waternormals.png'); wn.wrapS = wn.wrapT = THREE.RepeatWrapping;
-const WAVES = [[62, .55, 0, 1], [41, .38, 22, 1.1], [27, .24, -31, 1.2], [17, .15, 47, 1.3], [11, .09, -12, 1.4], [7.3, .055, 65, 1.4], [4.6, .032, -55, 1.5], [2.9, .02, 18, 1.5]];
-const WAVE_DIR = -100;                                              // la houle vient de l'avant tribord (degrés, 0 = vers +x)
-const waveU = WAVES.map(([L, A, ang, q]) => { const a = THREE.MathUtils.degToRad(WAVE_DIR + ang), k = 2 * Math.PI / L; return new THREE.Vector4(Math.cos(a), Math.sin(a), k, A); });
-const waveQ = WAVES.map(w => w[3]);
-const seaMat = new THREE.ShaderMaterial({
-  uniforms: Object.assign(skyU(), { nmap: { value: wn }, time: { value: 0 }, flow: { value: 0 }, sunDir: { value: sunDir }, camPos: { value: new THREE.Vector3() },
-    waves: { value: waveU }, waveQ: { value: waveQ }, amp: { value: CFG.mer_amplitude ?? 1.15 }, choppy: { value: 2.2 },
-    deep: { value: new THREE.Color(0.006, 0.020, 0.034) }, scatter: { value: new THREE.Color(0.012, 0.075, 0.085) } }),
-  vertexShader: `uniform vec4 waves[8]; uniform float waveQ[8]; uniform float time, flow, amp, choppy; uniform vec3 camPos;
-    varying vec3 vW; varying vec3 vN; varying float vCrest, vH;
-    void main(){
-      vec3 w = (modelMatrix * vec4(position, 1.)).xyz; vec2 p = w.xz + vec2(0., flow);
-      // près de la coque (ellipse autour du bateau) et au loin, la houle s'efface
-      float e = length(vec2(w.x / 6.5, (w.z - 1.4) / 15.5)), near = mix(0.10, 1., smoothstep(1.0, 2.8, e));
-      float far = 1. - smoothstep(500., 2600., length(w.xz - camPos.xz)), a0 = amp * near * far;
-      vec3 d = vec3(0.); vec3 n = vec3(0., 1., 0.); float fold = 0.;
-      for (int i = 0; i < 8; i++) {
-        vec4 W = waves[i]; float k = W.z, A = W.w * a0, om = sqrt(9.81 * k), th = k * dot(W.xy, p) - om * time, c = cos(th), s = sin(th), Q = 0.045 * waveQ[i] * choppy / (k * W.w);
-        d.x += Q * A * W.x * c; d.z += Q * A * W.y * c; d.y += A * s;
-        n.x -= W.x * k * A * c; n.z -= W.y * k * A * c; n.y -= Q * k * A * s; fold += Q * k * A * s;
-      }
-      w += d; vW = w; vN = n; vCrest = fold; vH = d.y; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
-    }`,
-  fragmentShader: SKY_GLSL + `uniform sampler2D nmap; uniform float time, flow; uniform vec3 sunDir, camPos, deep, scatter; varying vec3 vW; varying vec3 vN; varying float vCrest, vH;
-    vec3 nrm(vec2 p){ p += vec2(0., flow); vec3 a = texture2D(nmap, p*0.045 + vec2(time*0.011, time*0.007)).xzy*2.-1.;
-      vec3 b = texture2D(nmap, p*0.11 + vec2(-time*0.013, time*0.017)).xzy*2.-1.;
-      vec3 c = texture2D(nmap, p*0.012 + vec2(time*0.004, -time*0.003)).xzy*2.-1.;
-      return normalize(a + b*0.7 + c*1.1 + vec3(0., 1.7, 0.)); }
-    float hullW(float z){ return z < -2. ? mix(2.55, 2.9, clamp((z + 8.8) / 6.8, 0., 1.)) : 2.9 * sqrt(max(0., 1. - pow((z + 2.) / 13.4, 2.))); }
-    float foam(vec2 p){ float x = abs(p.x), z = p.y, f = 0.;
-      if (z < -8.6) { float t = -z - 8.6; f += exp(-pow(x / (2.2 + t * 0.16), 2.)) * exp(-t / 90.) * 1.1;
-        f += exp(-pow((x - 2.4 - t * 0.33) / (0.8 + t * 0.06), 2.)) * exp(-t / 55.) * 0.9; }
-      if (z > -8.8 && z < 11.6) { float w = hullW(z); f += exp(-pow((x - w - 0.35) / (0.6 + 0.45 * smoothstep(6., 11.5, z)), 2.)) * (0.6 + 0.6 * smoothstep(3., 11.4, z)); }
-      return f; }
-    void main(){
-      vec3 V = normalize(camPos - vW); float dist = length(camPos - vW);
-      vec3 Ng = normalize(vN), Nd = nrm(vW.xz); float fd = clamp(dist / 900., 0., 0.9);
-      vec3 N = normalize(vec3(Ng.x + Nd.x * (1. - fd) * 1.15, Ng.y, Ng.z + Nd.z * (1. - fd) * 1.15));
-      vec3 R = reflect(-V, N); R.y = abs(R.y) + 0.01;
-      float cosT = max(dot(N, V), 0.), F = min(0.02 + 0.98 * pow(1. - cosT, 5.), 0.75);
-      vec3 Rn = normalize(R), T1 = normalize(cross(Rn, vec3(0., 1., 0.)) + 1e-4), T2 = cross(T1, Rn);   // mer rugueuse : reflet adouci (quatre visées)
-      vec3 refl = (skyAt(Rn) * 2. + skyAt(normalize(Rn + T1 * 0.06)) + skyAt(normalize(Rn - T1 * 0.06)) + skyAt(normalize(Rn + T2 * 0.05))) / 5. * 0.72;
-      float sunUp = max(sunDir.y, 0.05), ndl = max(dot(N, sunDir), 0.);
-      vec3 body = deep * (0.35 + 0.65 * ndl) * (0.6 + 0.4 * sunUp);
-      float h = clamp(vH / 0.9 + 0.35, 0., 1.), back = pow(max(dot(V, -sunDir) * 0.5 + 0.5, 0.), 3.);
-      body += scatter * h * (0.25 + 0.75 * back) * (0.5 + 0.5 * ndl);
-      float sd = max(dot(R, sunDir), 0.);   // reflet du soleil : scintillement fin et nappe douce
-      vec3 col = mix(body, refl, F) + vec3(1., .93, .8) * (pow(sd, 1400.) * 5. + pow(sd, 90.) * 0.18) * (1. - fd);
-      // écume : crêtes qui se replient, et sillage du bateau
-      vec2 q = vW.xz + vec2(0., flow); float n1 = texture2D(nmap, q * 0.31 + time * 0.02).r, n2 = texture2D(nmap, q * 0.083 + 0.37).g;
-      float crest = smoothstep(0.36, 0.86, vCrest + (n1 - 0.5) * 0.35) * (1. - fd) * (0.3 + 0.8 * n2 * n1);
-      float fo = max(crest * 0.75, smoothstep(0.32, 0.85, foam(vW.xz) * (0.45 + 0.9 * n1 * n2 * 1.6)));
-      col = mix(col, vec3(0.88, 0.92, 0.95) * (0.75 + 0.25 * ndl), fo * 0.9);
-      // brume de l'horizon : la mer se fond dans le ciel
-      vec3 hz = skyAt(normalize(vec3(-V.x, 0.015, -V.z)));
-      col = mix(col, hz, smoothstep(0., 1., 1. - exp(-dist / 5200.)));
-      gl_FragColor = vec4(col, 1.);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }` });
-const seaGeo = (() => {                       // anneaux de plus en plus espacés : 25 cm sous la caméra, plusieurs km à l'horizon
-  const NR = isMobile() ? 130 : 200, NA = isMobile() ? 220 : 360, b = (6000 - 0.25 * NR) / NR ** 3, P = [], I = [];
-  for (let i = 0; i <= NR; i++) { const r = 0.25 * i + b * i ** 3; for (let j = 0; j < NA; j++) { const a = j / NA * Math.PI * 2; P.push(r * Math.cos(a), 0, r * Math.sin(a)); } }
-  for (let i = 0; i < NR; i++) for (let j = 0; j < NA; j++) { const a = i * NA + j, b2 = i * NA + (j + 1) % NA, c = a + NA, d = b2 + NA; I.push(a, b2, c, b2, d, c); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); return g;
-})();
-const water = new THREE.Mesh(seaGeo, seaMat); water.position.y = 0.45; water.frustumCulled = false; scene.add(water);
-const _wc = new THREE.Vector3();
-function followSea() { camera.getWorldPosition(_wc); water.position.x = Math.round(_wc.x / 0.5) * 0.5; water.position.z = Math.round(_wc.z / 0.5) * 0.5; }
+/* ---------- mer : voir mer.js */
+const wn = await tl.loadAsync('assets/waternormals.png'); wn.wrapS = wn.wrapT = THREE.RepeatWrapping; wn.anisotropy = 4;
+const ecume = await tl.loadAsync('assets/ecume.webp'); ecume.wrapS = ecume.wrapT = THREE.RepeatWrapping; ecume.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
-const BOAT_SPEED = 5.5;                       // m/s (≈ 11 nœuds) : la mer défile, le bateau navigue
+const BOAT_SPEED = CFG.vitesse_ms ?? 8.2;                       // m/s (≈ 16 nœuds) : la mer défile, le bateau navigue
 const rig = new THREE.Group(); scene.add(rig);
-const boat = new THREE.Group(); rig.add(boat); rig.add(camera);
+const boat = new THREE.Group(); rig.add(boat);
+// la caméra : solidaire du bateau de près (les noms ne bougent pas à l'écran), stabilisée comme un drone de loin (horizon droit, c'est le bateau qui gîte et tangue)
+const camRig = new THREE.Group(); scene.add(camRig); camRig.add(camera);
+const _q0 = new THREE.Quaternion(), _cw = new THREE.Vector3();
+function placeCamRig() {
+  const p = camera.position, dm = Math.hypot(p.x, p.z + 0.9 + 0.107 * p.y) + Math.max(0, p.y - 32), dc = p.distanceTo(CK_EYE0), k = THREE.MathUtils.smoothstep(Math.min(dm, dc), 3, 15);
+  camRig.quaternion.copy(rig.quaternion).slerp(_q0, k); camRig.position.copy(rig.position).multiplyScalar(1 - k);
+  if (k > 0) { _cw.copy(p).applyQuaternion(camRig.quaternion).add(camRig.position); const lo = SEA_Y + 1.1 + swellAt(_cw.x, _cw.z, seaT, seaT * BOAT_SPEED) - _cw.y; if (lo > 0) camRig.position.y += lo * k; }
+}
+const CK_EYE0 = new THREE.Vector3(0, 1.36, -4.9); let seaT = 0;
+{ const up = rig.updateMatrixWorld.bind(rig); rig.updateMatrixWorld = f => { up(f); placeCamRig(); camRig.updateMatrixWorld(true); }; }
+const sea = createSea({ renderer, scene, rig, sun, sunDir, skyGLSL: SKY_GLSL, skyUniforms: skyU, nmap: wn, ecume, mobile: isMobile(), amp: CFG.mer_amplitude ?? 1 });
+function seaStep(t) {
+  seaT = t; const close = nav.d < 1.3 && !camOverride && !ck.on, inside = ck.on && PANO && pano.a > 0.97;
+  rig.updateMatrixWorld(true); sea.update(t, t * BOAT_SPEED, BOAT_SPEED, camera, [dome], { calm: close || inside });
+}
 
 // --- modèle du bateau (visite 3D d'Ulysse, déco 2026) : on retire le fût d'origine (très simplifié) et on pose le mât lissé
 let gltf;
@@ -308,10 +256,38 @@ gltf.scene.traverse(o => {
   }
   g.setIndex(keep);
 });
-if (renderer.shadowMap.enabled) gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = !/^sail_/.test(o.name); } });
+gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+// matières : gelcoat verni pour la coque et le roof, voiles mates et translucides (le soleil passe au travers), carbone verni
+const SAILU = { time: { value: 0 }, sunV: { value: new THREE.Vector3() } };
+{
+  const seen = new Set();
+  gltf.scene.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) {
+    if (seen.has(m)) continue; seen.add(m); const n = m.name || '';
+    for (const k of ['map', 'normalMap']) if (m[k]) { m[k].anisotropy = renderer.capabilities.getMaxAnisotropy(); m[k].needsUpdate = true; }
+    if (m.specularColor) m.specularColor.set(1, 1, 1); m.metalness = 0;
+    if (/^casquette/.test(n)) Object.assign(m, { roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.07 });
+    else if (/^(carbone|manivelle)/.test(n)) Object.assign(m, { roughness: 0.45, clearcoat: 0.7, clearcoatRoughness: 0.2 });
+    else if (/^(blanc|jaune|rouge)/.test(n)) Object.assign(m, { roughness: 0.38, clearcoat: 0.5, clearcoatRoughness: 0.12 });
+    else if (n === 'panneau_solaire') Object.assign(m, { roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03 });
+    else if (/hublot/.test(n)) Object.assign(m, { roughness: 0.05, clearcoat: 1 });
+    else if (/^imoca_bridge|^imoca_nav/.test(n)) m.roughness = 0.4;
+    else if (/^(sail_MS|J0|J2|J3|J4|large_g|small_g|spi)/.test(n)) {
+      const main = /^sail_MS/.test(n); m.roughness = 0.62; if (m.normalScale) m.normalScale.set(1.15, 1.15);
+      m.onBeforeCompile = sh => {
+        Object.assign(sh.uniforms, { uT: SAILU.time, uSun: SAILU.sunV });
+        // frémissement : quelques centimètres près de la chute, l'onde court vers l'arrière
+        sh.vertexShader = 'uniform float uT; varying vec3 vSP;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+          vSP = (modelMatrix * vec4(position, 1.)).xyz;`);
+        sh.fragmentShader = 'uniform vec3 uSun; varying vec3 vSP;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          { float b = max(dot(-normal, uSun), 0.); vec3 tc = diffuseColor.rgb * diffuseColor.rgb * .55 + diffuseColor.rgb * .45; reflectedLight.directDiffuse += tc * vec3(1., .90, .74) * (.02 + .80 * b) * ${main ? '1.15' : '0.95'}; }`);
+      };
+    }
+    m.needsUpdate = true;
+  } });
+}
 boat.add(gltf.scene);
 
-const paint = new THREE.MeshPhongMaterial({ color: 0xeef1f4, specular: 0x6a6a6a, shininess: 70, envMap: ENV, reflectivity: 0.10, combine: THREE.MixOperation });
+const paint = new THREE.MeshPhysicalMaterial({ color: 0xd3d9df, roughness: 0.36, clearcoat: 0.8, clearcoatRoughness: 0.08 });
 {
   const ss = []; for (let s = -0.35; s < MAT.L; s += 0.5) ss.push(s); ss.push(MAT.L);
   const P = [], N = []; let nc = 0;
@@ -324,10 +300,10 @@ const paint = new THREE.MeshPhongMaterial({ color: 0xeef1f4, specular: 0x6a6a6a,
       P.push(p.x, p.y, p.z); N.push(n.x, n.y, n.z);
     }
   }
-  boat.add(new THREE.Mesh(gridGeom(P, N, null, ss.length, nc), paint));
+  const tube = new THREE.Mesh(gridGeom(P, N, null, ss.length, nc), paint); tube.castShadow = true; boat.add(tube);
 }
 // ferrures de haubans (deux flancs) et tête de mât
-const carbon = new THREE.MeshPhongMaterial({ color: 0x15171a, specular: 0x888888, shininess: 90, envMap: ENV, reflectivity: 0.06, combine: THREE.MixOperation });
+const carbon = new THREE.MeshPhysicalMaterial({ color: 0x15171a, roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.15 });
 const basisAt = (f, P) => { const m = new THREE.Matrix4(); m.makeBasis(CH, AX, XS.clone().multiplyScalar(f === 0 ? 1 : -1)); if (f === 1) m.makeBasis(CH.clone().negate(), AX, XS.clone().negate()); m.setPosition(P); return m; };
 for (const f of [0, 1]) {
   const g = new THREE.Group(); g.matrixAutoUpdate = false; g.matrix.copy(basisAt(f, surf(f, MAT.TANG, 0.03).P));
@@ -391,8 +367,11 @@ for (const t of tiles) {
   }
   t.lo = document.createElement('canvas'); t.lo.width = Math.round(TEXW * TXD_LO); t.lo.height = Math.max(8, Math.round((t.sHi - t.sLo) * TXD_LO));
   t.loTex = new THREE.CanvasTexture(t.lo); t.loTex.colorSpace = THREE.SRGBColorSpace; t.loTex.anisotropy = maxAniso;
-  t.mat = new THREE.MeshPhongMaterial({ map: t.loTex, specular: 0x2a2a2a, shininess: 35, envMap: ENV, reflectivity: 0.04, combine: THREE.MixOperation,
+  t.mat = new THREE.MeshStandardMaterial({ map: t.loTex, color: 0xdfe1e2, roughness: 0.55, metalness: 0,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  t.mat.onBeforeCompile = sh => { sh.uniforms.uSun = SAILU.sunV;      // côté ombre, la mer et les voiles renvoient de la lumière : les noms restent lisibles
+    sh.fragmentShader = 'uniform vec3 uSun;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.62, .60, .57) * (1. - clamp(dot(normal, uSun) * 2.2, 0., 1.));`); };
   t.mesh = new THREE.Mesh(gridGeom(P, N, UV, ns, nc), t.mat); t.mesh.userData.tile = t;
   boat.add(t.mesh); decalMeshes.push(t.mesh);
   drawTile(t, t.lo, TXD_LO, false); t.loTex.needsUpdate = true;
@@ -551,11 +530,13 @@ function placeCamera() {
   camera.position.copy(_p); camera.up.copy(_u);
   _m.lookAt(_p, _t, _u); camera.quaternion.setFromRotationMatrix(_m);
 }
-function setRig(t) {
-  const roll = THREE.MathUtils.degToRad(4 + 1.4 * Math.sin(2 * Math.PI * t / 7.3) + 0.4 * Math.sin(2 * Math.PI * t / 3.1 + 1));
-  const pitch = THREE.MathUtils.degToRad(0.6 * Math.sin(2 * Math.PI * t / 5.2 + 0.4));
-  rig.quaternion.setFromEuler(new THREE.Euler(reduce ? 0 : pitch, 0, reduce ? THREE.MathUtils.degToRad(4) : roll, 'XYZ'));
-  const pv = new THREE.Vector3(0, 0.6, 0); rig.position.set(0, reduce ? 0 : 0.1 * Math.sin(2 * Math.PI * t / 6.1), 0).add(pv.clone().sub(pv.clone().applyQuaternion(rig.quaternion)));
+const RIGE = new THREE.Euler(), RIGV = new THREE.Vector3();
+function setRig(t) {                                    // gîte au vent, tangage et pilonnement : la coque suit la houle sous elle
+  const fl = t * BOAT_SPEED, A = CFG.mer_amplitude ?? 1, h = (x, z) => swellAt(x, z, t, fl, A), hb = h(0, 7.5), hs = h(0, -7.5), hp = h(3, 0), ht = h(-3, 0);
+  const gust = 0.9 * Math.sin(t * 0.53) + 0.6 * Math.sin(t * 0.91 + 1.3), still = reduce ? 0 : 1;
+  const roll = THREE.MathUtils.degToRad((CFG.gite_deg ?? 9) + still * gust) + still * 0.45 * Math.atan2(hp - ht, 6), pitch = still * (-0.75 * Math.atan2(hb - hs, 15) - THREE.MathUtils.degToRad(0.8 + 0.35 * Math.sin(t * 1.7)));
+  rig.quaternion.setFromEuler(RIGE.set(pitch, still * THREE.MathUtils.degToRad(0.7 * Math.sin(t * 0.37)), roll, 'YXZ'));
+  RIGV.set(0, 0.6, 0); rig.position.copy(RIGV).sub(RIGV.applyQuaternion(rig.quaternion)); rig.position.y += still * 0.8 * (h(0, 0) + hb + hs) / 3 - 0.16;
 }
 let lastH = 0;
 function resize() {
@@ -924,6 +905,17 @@ function pickAt(cx, cy) {
 }
 
 /* =====================================================================  boucle de rendu */
+const sunView = () => { camera.updateMatrixWorld(); SAILU.sunV.value.copy(sunDir).transformDirection(camera.matrixWorldInverse); };
+// fluidité : si l'appareil n'arrive pas à suivre, on allège par étapes (définition, reflet du bateau, ombres) ; jamais pendant un enregistrement
+const LQ = { step: 0, n: 0, sum: 0, prev: 0, max: Math.min(devicePixelRatio || 1, isMobile() ? 1.75 : 2) };
+renderer.setPixelRatio(LQ.max);
+function adapt(now) {
+  const d = now - LQ.prev; LQ.prev = now; if (REC.on || document.hidden || d > 400 || now - clock0 < 2500) return;
+  LQ.sum += d; if (++LQ.n < 45) return; const avg = LQ.sum / LQ.n; LQ.n = LQ.sum = 0;
+  if (avg < 30 || LQ.step >= 4) return; LQ.step++;
+  if (LQ.step === 1) renderer.setPixelRatio(Math.min(LQ.max, 1.25)); else if (LQ.step === 2) sea.quality.reflect = false; else if (LQ.step === 3) renderer.setPixelRatio(1); else { renderer.shadowMap.autoUpdate = false; }
+  resize();
+}
 let lastLOD = 0, clock0 = performance.now(), lastFrame = performance.now(), lastRender = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
@@ -940,10 +932,10 @@ function frame(now) {
     if (Math.abs(dy) + Math.abs(dp) + Math.abs(df) > 1e-4) dirty = true; }
   const moving = Math.abs(nav.ts - nav.s) > 1e-4 || Math.abs(nav.tth - nav.th) > 1e-4 || Math.abs(nav.td / nav.d - 1) > 1e-4 || nav.auto;
   const t = (now - clock0) / 1000;
-  if (moving || dirty || REC.film || now - lastRender > 45) {
-    setRig(t); anemo.rotation.y = t * 9; seaMat.uniforms.time.value = t; seaMat.uniforms.flow.value = t * BOAT_SPEED;
-    if (!window.__freeCam) placeCamera(); rig.updateMatrixWorld();
-    camera.getWorldPosition(seaMat.uniforms.camPos.value); followSea();
+  if (moving || dirty || REC.film || now - lastRender > (nav.d < 1.3 || LQ.step > 1 ? 30 : 12)) {
+    adapt(now);
+    setRig(t); anemo.rotation.y = t * 9;
+    if (!window.__freeCam) placeCamera(); seaStep(t); sunView();
     if (now - lastLOD > 120 || dirty) { updateLOD(); lastLOD = now; }
     renderer.render(scene, camera); lastRender = now; dirty = false; if (REC.draw) REC.draw(now);
     updateOverlays();
@@ -1903,7 +1895,7 @@ function snap3D(o, w, h, rowFrac) {        // une vue fixe du nom, à la taille 
   const sv = saveCam(), restore = recSize(w, h), out = document.createElement('canvas'); out.width = w; out.height = h; let rect = null;
   try {
     aimAt(o, rowFrac); const pa = pano.a; if (PANO && pano.ready) setPano(isCk(o) ? 1 : 0); setRig((performance.now() - clock0) / 1000); placeCamera(); rig.updateMatrixWorld(true); camera.updateMatrixWorld();
-    camera.getWorldPosition(seaMat.uniforms.camPos.value); followSea(); updateLOD(); renderer.render(scene, camera);
+    seaStep((performance.now() - clock0) / 1000); sunView(); updateLOD(); renderer.render(scene, camera);
     out.getContext('2d').drawImage(canvas, 0, 0, w, h); rect = nameRect(o, w, h); if (PANO && pano.ready) setPano(pa);
   } finally { loadCam(sv); restore(); updateLOD(); }
   return { cv: out, rect };
@@ -1915,7 +1907,7 @@ function snapWide(o, w, h) {                // tout le bateau, de trois quarts, 
     const thW = isCk(o) ? 2.35 : dec(o.slot).f === 0 ? 0.62 : Math.PI - 0.62;
     camOverride = null; ck.on = false; nav.s = nav.ts = 13; nav.th = nav.tth = thW; nav.cy = 14; nav.el = 0.1; nav.d = nav.td = 46 / (tanFov() * Math.min(1, RW / RH / .75));
     setRig((performance.now() - clock0) / 1000); placeCamera(); rig.updateMatrixWorld(true); camera.updateMatrixWorld();
-    camera.getWorldPosition(seaMat.uniforms.camPos.value); followSea(); updateLOD(); renderer.render(scene, camera);
+    seaStep((performance.now() - clock0) / 1000); sunView(); updateLOD(); renderer.render(scene, camera);
     const bb = new THREE.Box3().setFromObject(boat); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (let i = 0; i < 8; i++) { _v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).project(camera);
       const X = (_v.x + 1) / 2 * RW, Y = (1 - _v.y) / 2 * RH; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
@@ -2627,7 +2619,9 @@ async function introLoop() {
   loadPano();
   nav.cy = 12; nav.el = -0.15;                        // plan large : on vise la coque et les voiles, horizon dans le cadre
   nav.auto = false; nav.s = nav.ts = 12; nav.th = nav.tth = 0.95; nav.d = nav.td = WIDE * 1.25; dirty = true;
-  if (!await flyKeys([[0, 12, 0.95, WIDE * 1.25], [4.5, 12, 1.35, WIDE]], my) || !live()) return;
+  // ouverture : au ras de l'eau le long de la coque, on double l'étrave, puis le bateau entier se découvre
+  nav.th = nav.tth = 1.35; nav.d = nav.td = WIDE; const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  if (!reduce && !await flyPath([{ p: V(10.5, 2.6, -13), t: V(0, 3.6, 1), u: WUP.clone(), f: 44 }, { p: V(11, 2.3, 3), t: V(0, 3.8, 5), u: WUP.clone(), f: 44 }, { p: V(10, 3.4, 22), t: V(0, 7, 3), u: WUP.clone(), f: 42 }, navPose(12, 1.35, WIDE)], 10500, my) || !live()) return;
   async function mastName(f) {                        // un nom sur le mât, face f
     const pool = mastPool[f]; if (!pool.length) return true;
     const o = pick(pool), { row } = dec(o.slot), sT = rowS(row), dT = closeD() * 1.1, thF = f === 0 ? 0 : Math.PI;
@@ -2685,4 +2679,4 @@ addEventListener('hashchange', fromHash);
 requestAnimationFrame(frame);
 setTimeout(() => $('loading').classList.add('done'), 150);
 if (!location.hash) showLanding(); else fromHash();
-window.__dbg = {}; window.__mat = { wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
+window.__dbg = {}; window.__mat = { LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };

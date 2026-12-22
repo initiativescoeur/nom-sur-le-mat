@@ -683,3 +683,6 @@ a.dn:hover { color: var(--ciel); }
 .warn { color: #ffb3b8; }
 .sph { margin: 4px 0 8px; }
 .voy-year { margin: 8px 0 0; font-size: 14px; color: var(--brume); }
+
+/* v2 : la mention du scan ne passe plus sous l’étiquette « Cockpit » */
+.app:not([data-view="landing"]) .ckcredit { top: 84px; }

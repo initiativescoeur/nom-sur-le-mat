@@ -146,3 +146,12 @@ puis ouvrir http://localhost:8000.
 - **Carte des donateurs** : au zoom fort, le nom de la ville et son département restent affichés au-dessus des donateurs, et un médaillon montre la France et l'endroit regardé (un clic y ramène). « Brest · 97 donateurs ».
 - **Cockpit** : sur les deux panneaux du scan, seule la peinture d'origine est effacée ; le panneau garde sa vraie matière et ses bords, et les portraits de noms s'y posent sans fond blanc.
 - **Accueil** : la photo de Violette sans mention de crédit.
+
+## Version 2 du rendu 3D (22 décembre)
+
+- **`mer.js`** (nouveau) : houle longue suivie par le bateau, mer du vent simulée sur la carte graphique, écume, sillage, vague d'étrave, embruns, ombre et reflet du bateau. Code écrit pour ce site, sans Three.js Water Pro.
+- **`assets/ecume.webp`** (nouveau) : motif d'écume raccordable, généré par calcul.
+- **Lumière** : le soleil vient de l'avant bâbord et éclaire les noms de ce flanc (il était de l'autre côté). Couleurs « Neutral » pour garder les rouges de la décoration.
+- **Bateau** : gîte, tangage et pilonnement suivent les vagues ; voiles mates et translucides, coque vernie. De loin, la caméra garde l'horizon droit ; de près, elle suit le mât.
+- **Fluidité** : si l'appareil ne suit pas, la définition, puis le reflet, puis les ombres sont allégés automatiquement.
+- **Réglages** (`data/config.json`, facultatifs) : `gite_deg` (9), `vitesse_ms` (8.2), `mer_amplitude` (1), `exposition` (1), `ciel_rotation` (0).
