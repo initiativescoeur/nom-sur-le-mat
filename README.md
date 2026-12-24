@@ -172,3 +172,12 @@ puis ouvrir http://localhost:8000.
 - **Cabine** : scan « Scan intérieur v3 » d'Ulysse Nizet (CC BY 4.0, https://superspl.at/scene/279a309d), `assets/cabine.bin` (15 Mo) et `assets/cabine-leger.bin` (8 Mo), chargés seulement quand on y va. Fabrication : `outils-scan/prep_cab.py` puis `prep_scan.py`. Points de vue : `CAB_PTS`. Vue du cockpit, la cabine n'apparaît que par la porte.
 - **Heure** (`HEURES`, `setHeure`) : jour, couchant ou nuit selon la hauteur du soleil à Lorient au moment de la visite ; bouton pour changer. `data/config.json` → `"heure": "jour"` pour imposer une lumière, ou `?heure=nuit` dans l'adresse. Les visuels à partager sont toujours faits de jour.
 - **Contrôle du rendu** (`controleRendu`) : au démarrage, le bateau est photographié en petit ; s'il est noir, l'éclairage est simplifié par étapes (`?rendu=3` force le plus simple).
+
+## Démarrage rapide (24 décembre, après-midi)
+
+- **Ordre** : ciel, mer, modèle et données partent en même temps (`DEPART` dans `app.js`) ; cockpit, portraits et sons attendent que le bateau navigue. `console` → « chargement (ms) » donne le temps de chaque étape.
+- **Image d'attente** : `assets/attente-*.webp`, première vue du film, affichée tout de suite. À refaire si la décoration ou l'ouverture change (`outils-scan/affiche.py`).
+- **Modèle** : `assets/imoca.glb` est allégé par `outils-scan/alleger_glb.py` (4,5 → 2,5 Mo) ; `imoca-glb.js` en est la copie en texte, à régénérer avec lui.
+- **Ciel** : `ciel-base.jpg` + `ciel-gain.jpg`, recomposés par la carte graphique.
+- **Rideau** (`preparer`) : il ne se lève que lorsque tout est prêt ; un clic fait trop tôt est gardé puis rejoué.
+- `<html data-bin="js">` : pour un hébergeur qui refuse les `.glb` et `.bin`.

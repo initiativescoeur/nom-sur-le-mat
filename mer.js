@@ -59,6 +59,7 @@ class Ocean {                                                    // une échelle
     const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t;
   }
   pass(mat, dst) { this.quad.material = mat; this.r.setRenderTarget(dst); this.r.render(this.scene, this.cam); }
+  compile() { this.r.setRenderTarget(this.a); for (const m of [this.mSpec, this.mFFT, this.mCopy, this.mNorm]) { this.quad.material = m; this.r.compile(this.scene, this.cam); } this.r.setRenderTarget(null); }
   update(t) {
     const dt = Math.min(Math.max(t - this.last, 0), 0.25); this.last = t; const { N, mFFT } = this;
     this.mSpec.uniforms.t.value = t; this.pass(this.mSpec, this.a); let s = this.a, d = this.b;
@@ -103,7 +104,7 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
       // vague d'étrave et moustaches : la coque soulève l'eau, la crête s'écarte vers l'arrière
       float ax = abs(p.x), z = p.y, back = 11.2 - z;
       if (back > -1.5) { float cx = (z > -8.8 ? hullW(z) : 2.55) + .25 + max(0., back) * .13, g = (ax - cx) / (.55 + max(0., back) * .05); d.y += plough * .62 * exp(-g * g) * smoothstep(-1.5, 1., back) * exp(-max(0., back) / 26.); }
-      if (z < -8.) { float t = -z - 8.; d.y += plough * (.30 * exp(-pow((t - 7.) / 4.5, 2.)) - .30 * exp(-pow(t / 2.6, 2.))) * exp(-pow(p.x / 2.6, 2.)); }
+      if (z < -5.) { float t = -z - 8.; d.y += plough * smoothstep(-3., .6, t) * (.30 * exp(-pow((t - 7.) / 4.5, 2.)) - .30 * exp(-pow(t / 2.6, 2.))) * exp(-pow(p.x / 2.6, 2.)); }
       vH = d.y; w += d; vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
     }`,
     fragmentShader: skyGLSL + `
@@ -118,7 +119,7 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
     void main(){
       vec3 toC = camPos - vW; float dist = length(toC); vec3 V = toC / dist;
       vec4 b = boatInv * vec4(vW, 1.);                              // repère du bateau : pas de mer dans la coque
-      if (b.z > -8.6 && b.z < 11. && abs(b.x) < hullW(b.z) - .45 && b.y < 2.2) discard;
+      if (b.z > -8.6 && b.z < 11. && abs(b.x) < hullW(b.z) - .45 && b.y < 2.2 && b.y > .09 + .002 * b.z * b.z + .25 * smoothstep(8., 11., b.z) + .045 * b.x * b.x) discard;   // sous la carène, l'eau reste
       vec2 P = vP; vec4 A = texture2D(n0, vec2(P.x, P.y + o0) / L0), C = texture2D(n1, vec2(P.x, P.y + o1) / L1);
       vec2 uvn = vec2(P.x, P.y + flow); float dn = 1. - smoothstep(8., 70., dist);
       vec2 r1 = texture2D(nmap, uvn * .23 + vec2(time * .031, time * .022)).xy + texture2D(nmap, uvn * .41 - vec2(time * .027, -time * .035)).xy - 1.;
@@ -127,7 +128,7 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
       // ---- sillage et vague d'étrave : quantité d'écume (0 à 1), en repère de route
       float ax = abs(vP.x), z = vP.y;
       vec4 ec = texture2D(ecume, uvn * vec2(.085, .055)), e2 = texture2D(ecume, uvn * vec2(.27, .19) + .37), e3 = texture2D(ecume, uvn * .021 + .11);
-      if (z < -8.) { float t = -z - 8., wd = 2.1 + t * .055 + (e3.b - .5) * t * .05, g = ax / wd; float core = exp(-g * g * g * g) * exp(-t / 60.); turb = max(turb, exp(-g * g) * exp(-t / 150.));
+      if (z < -8.) { float t = -z - 8., wd = 2.1 + t * .055 + (e3.b - .5) * t * .05, g = ax / wd; float core = exp(-g * g * g * g) * exp(-t / 60.) * smoothstep(.1, 1.6, t + (e3.b - .5) * .8); turb = max(turb, exp(-g * g) * exp(-t / 150.));
         cov += core * (.92 - .25 * e3.b); cov += exp(-pow((ax - wd) / (.5 + t * .02), 2.)) * exp(-t / 60.) * .45; }
       float back = 11.2 - z; if (back > -1.2) { float cx = (z > -8.8 ? hullW(z) : 2.55) + .25 + max(0., back) * .13, g = (ax - cx) / (.45 + max(0., back) * .035), g2 = (ax - cx + .5) / (.8 + max(0., back) * .05);
         cov += (exp(-g * g) * 1.15 + (g2 < 0. ? exp(-g2 * g2 * .35) * .62 : 0.)) * smoothstep(-1.2, 1.5, back) * exp(-max(0., back) / 26.) * (.62 + .8 * e3.b); turb = max(turb, exp(-g2 * g2) * exp(-max(0., back) / 30.) * .8); }
@@ -193,7 +194,7 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
   const clip = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   const inv = new THREE.Matrix4(); let lastT = -1, bowPrev = 0, force = .4;
-  return { mesh, U, spray, setLight(m, s) { U.lumM.value.set(...m); U.spC.value.set(...s); bakeSky(); }, quality: { reflect: true, fft: true },
+  return { mesh, U, spray, compile() { c0.compile(); c1.compile(); }, setLight(m, s) { U.lumM.value.set(...m); U.spC.value.set(...s); bakeSky(); }, quality: { reflect: true, fft: true },
     update(t, flow, speed, camera, hide, { calm = false, still = false } = {}) {
       camera.getWorldPosition(U.camPos.value); mesh.position.x = U.camPos.value.x; mesh.position.z = U.camPos.value.z;
       U.time.value = t % 3600; U.flow.value = flow % 1000; U.speed.value = Math.min(1, speed / 7); U.plough.value = Math.min(1, speed / 8);

@@ -23,8 +23,17 @@ a { color: var(--ciel); }
 .stage canvas.dragging { cursor: grabbing; }
 .stage.picking canvas { cursor: crosshair; }
 .veil { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(7,22,41,.45) 0, rgba(7,22,41,0) 14%, rgba(7,22,41,0) 78%, rgba(7,22,41,.4) 100%); }
-.loading { position: absolute; inset: 0; display: grid; place-content: center; gap: 14px; justify-items: center; font: 800 18px/1 var(--display); letter-spacing: .1em; text-transform: uppercase; color: #fff; z-index: 5; background: linear-gradient(#5d93c6, #0b2440); transition: opacity .6s; }
-.loading.done { opacity: 0; pointer-events: none; }
+/* image d'attente : la première vue du film, qui glisse lentement (animée par le navigateur, donc fluide même pendant le chargement) */
+.app:not([data-fini]) .stage { isolation: isolate; }
+.loading { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: #2c5b86; transition: opacity .9s; }
+.loading .aff { position: absolute; inset: 0; background: url(assets/attente-jour.webp) center / cover; animation: derive 14s linear both; will-change: transform; }
+[data-attente=couchant] .loading .aff { background-image: url(assets/attente-couchant.webp); } [data-attente=nuit] .loading .aff { background-image: url(assets/attente-nuit.webp); }
+@media (max-aspect-ratio: 1/1) { .loading .aff { background-image: url(assets/attente-jour-m.webp); } [data-attente=couchant] .loading .aff { background-image: url(assets/attente-couchant-m.webp); } [data-attente=nuit] .loading .aff { background-image: url(assets/attente-nuit-m.webp); } }
+@keyframes derive { from { transform: scale(1.001); } to { transform: scale(1.12) translateX(-1.6%); } }
+@media (prefers-reduced-motion: reduce) { .loading .aff { animation: none; } }
+.loading .bar { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: rgba(255,255,255,.18); } .loading .bar i { display: block; height: 100%; background: #e1202e; transform-origin: 0 0; transform: scaleX(.02); transition: transform .4s; }
+.loading.done { opacity: 0; pointer-events: none; } .loading.done .aff { animation-play-state: paused; }
+button.attend { opacity: .65; }
 .spin { width: 40px; height: 40px; border-radius: 50%; border: 4px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

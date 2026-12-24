@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSea, swellAt, SEA_Y } from './mer.js';
 import { createScan } from './scan.js';
-import { UltraHDRLoader } from 'three/addons/loaders/UltraHDRLoader.js';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), stage = $('stage'), canvas = $('gl');
@@ -24,9 +23,22 @@ const getJSON = u => fetch(u).then(r => { if (!r.ok) throw new Error(u); return 
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const fdate = iso => { if (!iso) return ''; const [y, m, d] = iso.split('-').map(Number); return `${d} ${MOIS[m - 1]} ${y}`; };
 
+/* =====================================================================  chargement : tout ce qu'il faut pour la première image part en même temps ;
+   le reste (scan du cockpit, portraits, sons) attend que le bateau navigue */
+const avance = (() => { const P = {}, bar = $('loadBar'); return (k, f, w) => { P[k] = [f, w ?? P[k]?.[1] ?? 1]; let a = 0, b = 0; for (const q of Object.values(P)) { a += q[0] * q[1]; b += q[1]; } if (bar) bar.style.transform = `scaleX(${(a / b).toFixed(3)})`; }; })();
+[['data', 2], ['ciel', 3], ['bateau', 8], ['gpu', 4]].forEach(([k, w]) => avance(k, 0, w));
+const DEB = Object.create(null), jalon = k => { DEB[k] = Math.round(performance.now()); };
+const enTexte = document.documentElement.dataset.bin === 'js';          // hébergeur qui refuse les fichiers binaires : copies encodées en texte
+const b64buf = b => { const t = atob(b), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u.buffer; };
+const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js')).default); };
+const lireImg = u => new Promise((ok, non) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => ok(i)); i.onerror = () => non(new Error(u)); i.src = u; });
+const DEPART = { ciel: Promise.all([lireImg('assets/ciel-base.jpg'), lireImg('assets/ciel-gain.jpg')]).catch(() => null), wn: lireImg('assets/waternormals.png'), ecume: lireImg('assets/ecume.webp'),
+  bateau: lireGLB().then(b => { avance('bateau', 0.7); return new GLTFLoader().parseAsync(b, ''); }), pano: getJSON('cockpit360/cockpit360.json').catch(() => null) };
+Object.values(DEPART).forEach(p => p.catch(() => {}));
+
 const [MAT, DON, PERS, CTP, CFG, GEO, ENF, WORLD, SOI, VOYJ] = await Promise.all(
   ['mat', 'donateurs', 'personnalites', 'contreparties', 'config', 'geo', 'enfants', 'monde', 'soignants', 'voyages'].map(n => getJSON('data/' + n + '.json').catch(e => { if (n === 'soignants') return { soignants: [] }; if (n === 'voyages') return { segments: [] }; throw e; })));
-const PANO = await getJSON('cockpit360/cockpit360.json').catch(() => null);   // le vrai cockpit, scanné (vue à 360°)
+jalon('data'); avance('data', 1); const PANO = await DEPART.pano;   // le vrai cockpit, scanné (vue à 360°)
 const SOIG = new Map(SOI.soignants.filter(x => x.autorise !== false).map(x => [x.id, x]));
 // les fiches des personnalités peuvent être complétées sans reconstruire le site (data/personnalites.json + dossier personnalites/)
 
@@ -160,7 +172,7 @@ function gridGeom(P, N, UV, nr, nc) {
 }
 
 /* =====================================================================  scène */
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); renderer.debug.checkShaderErrors = /[?&]debug/.test(location.search);
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = CFG.exposition ?? 1.0;   // « Neutral » garde les rouges de la décoration
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -170,16 +182,23 @@ const camera = new THREE.PerspectiveCamera(36, 1, 0.03, 20000), FOV0 = camera.fo
    Fond, lumière d'ambiance du bateau (environnement), reflets de la mer. Le soleil de la scène est celui de l'image. */
 const tl = new THREE.TextureLoader();
 const SKY_YAW = THREE.MathUtils.degToRad(CFG.ciel_rotation ?? 0);        // tourne le ciel : le soleil, par l'avant bâbord, éclaire les noms de ce flanc
-let skyHDR = null, skyLDR = false;
-try { skyHDR = await new UltraHDRLoader().setDataType(THREE.HalfFloatType).loadAsync('assets/ciel-4k.jpg'); }
-catch (e) { skyHDR = await tl.loadAsync('assets/sky.jpg'); skyHDR.colorSpace = THREE.SRGBColorSpace; skyLDR = true; }
-skyHDR.mapping = THREE.EquirectangularReflectionMapping; skyHDR.wrapS = THREE.RepeatWrapping; skyHDR.minFilter = THREE.LinearFilter; skyHDR.generateMipmaps = false; skyHDR.needsUpdate = true;
+let skyHDR = null, skyLDR = false; const imgTex = (img, o) => { const t = new THREE.Texture(img); Object.assign(t, o); t.needsUpdate = true; return t; };
+{ const im = await DEPART.ciel; jalon('ciel'); avance('ciel', 1);
+  if (im) try {                                     // image claire + carte de gain (format Ultra HDR, séparé en deux fichiers) → lumière réelle, en une passe
+    const [A, G] = im.map(i => imgTex(i, { generateMipmaps: false, minFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace }));
+    const rt = new THREE.WebGLRenderTarget(A.image.naturalWidth, A.image.naturalHeight, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    const m = new THREE.ShaderMaterial({ uniforms: { A: { value: A }, G: { value: G } }, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending, vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+      fragmentShader: `precision highp float; uniform sampler2D A, G; varying vec2 v; void main(){ vec3 s = texture2D(A, v).rgb, h = (s + 6.127e-5) * exp2(texture2D(G, v).rgb * 6.7802) - 6.127e-5;
+        gl_FragColor = vec4(min(mix(pow(max(h, 0.) * .9478672986 + .0521327014, vec3(2.4)), h * .0773993808, vec3(lessThan(h, vec3(.04045)))), 65000.), 1.); }` });
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), sc = new THREE.Scene(); q.frustumCulled = false; sc.add(q); renderer.setRenderTarget(rt); renderer.render(sc, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)); renderer.setRenderTarget(null);
+    skyHDR = rt.texture; A.dispose(); G.dispose(); m.dispose(); q.geometry.dispose();
+  } catch (e) { skyHDR = null; renderer.setRenderTarget(null); }
+  if (!skyHDR) { skyHDR = await tl.loadAsync('assets/sky.jpg'); skyHDR.colorSpace = THREE.SRGBColorSpace; skyHDR.needsUpdate = true; skyLDR = true; } }
+skyHDR.mapping = THREE.EquirectangularReflectionMapping; skyHDR.wrapS = THREE.RepeatWrapping; skyHDR.minFilter = THREE.LinearFilter; skyHDR.generateMipmaps = false;
 const rotY = (v, a) => new THREE.Vector3(v.x * Math.cos(a) - v.z * Math.sin(a), v.y, v.x * Math.sin(a) + v.z * Math.cos(a));
 // le soleil : le point le plus lumineux de l'image (sens de lecture de three : equirectUv)
 const sunDir = (() => {
-  const img = skyHDR.image; if (skyLDR || !img || !img.data) return new THREE.Vector3(0.62, 0.56, 0.55).normalize();
-  const { width: W, height: H, data } = img, f = THREE.DataUtils.fromHalfFloat; let best = -1, bx = 0, by = 0;
-  for (let y = 0; y < H / 2; y += 2) for (let x = 0; x < W; x += 2) { const i = (y * W + x) * 4, l = f(data[i]) + f(data[i + 1]) + f(data[i + 2]); if (l > best) { best = l; bx = x; by = y; } }
+  if (skyLDR) return new THREE.Vector3(0.62, 0.56, 0.55).normalize(); const W = 4096, H = 2048, bx = 2440, by = 478;   // position du soleil, relevée une fois pour toutes dans l'image
   const u = (bx + 0.5) / W, v = 1 - (by + 0.5) / H, phi = (u - 0.5) * 2 * Math.PI, th = (v - 0.5) * Math.PI;   // inverse d'equirectUv (image retournée)
   return rotY(new THREE.Vector3(Math.cos(th) * Math.cos(phi), Math.sin(th), Math.cos(th) * Math.sin(phi)), SKY_YAW).normalize();
 })();
@@ -220,8 +239,8 @@ const hemi0 = new THREE.HemisphereLight(0xcfe2ff, 0x2a5a74, 0.35); scene.add(hem
 const frontale = new THREE.PointLight(0xffe2b8, 0, 9, 1.2);          // la nuit, une lampe frontale éclaire ce que l'on regarde de près
 
 /* ---------- mer : voir mer.js */
-const wn = await tl.loadAsync('assets/waternormals.png'); wn.wrapS = wn.wrapT = THREE.RepeatWrapping; wn.anisotropy = 4;
-const ecume = await tl.loadAsync('assets/ecume.webp'); ecume.wrapS = ecume.wrapT = THREE.RepeatWrapping; ecume.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const wn = imgTex(await DEPART.wn, {}), ecume = imgTex(await DEPART.ecume, {}); wn.wrapS = wn.wrapT = THREE.RepeatWrapping; wn.anisotropy = 4;
+ecume.wrapS = ecume.wrapT = THREE.RepeatWrapping; ecume.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
 const BOAT_SPEED = CFG.vitesse_ms ?? 8.2;                       // m/s (≈ 16 nœuds) : la mer défile, le bateau navigue
 const rig = new THREE.Group(); scene.add(rig);
@@ -243,12 +262,14 @@ function seaStep(t) {
 }
 
 // --- modèle du bateau (visite 3D d'Ulysse, déco 2026) : on retire le fût d'origine (très simplifié) et on pose le mât lissé
-let gltf;
-try { gltf = await new GLTFLoader().loadAsync('assets/imoca.glb', ev => { if (ev.total) $('loading').querySelector('span').textContent = `Le bateau arrive au ponton… ${Math.round(ev.loaded / ev.total * 100)} %`; }); }
-catch (e) {   // hébergeurs qui refusent le format .glb : copie du modèle encodée dans un module JavaScript
-  const b64 = (await import('./assets/imoca-glb.js')).default, bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  gltf = await new GLTFLoader().parseAsync(bin.buffer, '');
-}
+const gltf = await DEPART.bateau; jalon('bateau'); avance('bateau', 1);
+{ const vu = new Set(); gltf.scene.traverse(o => {                       // sommets rangés sur 16 bits (outils : alleger_glb.py) : on les remet en mètres
+    const g = o.geometry; if (!g || vu.has(g)) return; vu.add(g); const Q = g.userData.q || {};
+    for (const [n, k] of [['position', 'POSITION'], ['uv', 'TEXCOORD_0'], ['uv1', 'TEXCOORD_1'], ['color', 'COLOR_0'], ['normal', null]]) {
+      const a = g.attributes[n], q = k && Q[k]; if (!a || (k && !q)) continue; const c = a.itemSize, d = new Float32Array(a.count * c);
+      for (let i = 0; i < a.count; i++) for (let j = 0; j < c; j++) { const v = a.getComponent(i, j); d[i * c + j] = q ? q[j] + v * q[c + j] : v; }
+      g.setAttribute(n, new THREE.BufferAttribute(d, c)); }
+    g.computeBoundingBox(); g.computeBoundingSphere(); }); }
 // modèle 2026 (déco actuelle, pièces nommées) : grand-voile haute et J0 du même bord, foil sous le vent baissé,
 // les autres voiles (ris, J2-J4, gennakers, spi) masquées ; recalé sur le repère de l'ancien modèle (mât, cockpit, plaques)
 {
@@ -616,9 +637,10 @@ const ckHeadPx = () => ckCanvas.height * CK.head / CK.h;
 /* --- les places du cockpit sont des cases sur deux portraits d'enfants (data/mat.json « cockpit », calculé par cockpit_cells.py) :
    chaque nom dessine un morceau du visage (graisse et couleur suivent l'image) ; une place libre reste un trait pâle, le portrait
    devient plus net à chaque nom. Au centre, les emplacements réservés aux logos (Mécénat Chirurgie Cardiaque, partenaires). */
+const POLICES = {}; POLICES.ok = new Promise(r => { POLICES.pret = r; });
 const TYPO_KIDS = CK.portraits.map((p, i) => Object.assign({ num: p.num, area: p.area },
   [{ pal: ['#2b0306', '#b5141e', '#f7e6e4'], acc: '#c10f1c' }, { pal: ['#050d24', '#24529e', '#e3eaf6'], acc: '#1b4aa0' }][i % 2], { bg: '#ffffff' }));
-TYPO_KIDS.forEach(k => { k.img = new Image(); k.img.onload = () => { k.duo = null; try { drawCk(); } catch (e) {} }; k.img.src = `enfants/typo/${k.num}.png`; });
+TYPO_KIDS.forEach(k => { k.img = new Image(); k.pret = new Promise(r => { k.img.onload = k.img.onerror = () => { k.duo = null; r(); }; }); k.lire = () => { if (!k.img.src) k.img.src = `enfants/typo/${k.num}.png`; }; });
 const ckPanels = TYPO_KIDS.map((kid, s) => {
   const a = kid.area; let C, R, U, N, w, h;
   if (PANO && PANO.panneaux[s]) {         // le panneau blanc du vrai cockpit : le portrait en haut, au-dessus de la poche
@@ -647,27 +669,28 @@ const pano = { ready: false, loading: null, a: 0 }; let scan = null;
 // raccord entre le modèle et le scan : le toit du modèle se voit de dehors, le scan de dedans ; les parois blanches du modèle restent
 // derrière le scan et bouchent ses trous ; winchs et accastillage du modèle disparaissent dans le volume scanné
 function mergeScan() {
-  const inv = boat.matrixWorld, U = { bInv: { value: new THREE.Matrix4() } }, mine = m => { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; return c; };
-  const patch = (m, test) => { m.onBeforeCompile = sh => { sh.uniforms.bInv = U.bInv; sh.vertexShader = 'uniform mat4 bInv; varying vec3 vB, vBN;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 b4 = bInv * modelMatrix * vec4(transformed, 1.); vB = b4.xyz; vBN = mat3(bInv) * mat3(modelMatrix) * objectNormal;');
-    sh.fragmentShader = 'varying vec3 vB, vBN;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n { ${test} }`); }; m.customProgramCacheKey = () => test; m.needsUpdate = true; return m; };
+  const U = { bInv: { value: new THREE.Matrix4() }, scanOn: { value: 0 } }, apres = [], mine = m => { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; return c; };
+  const patch = (m, test) => { m.onBeforeCompile = sh => { sh.uniforms.bInv = U.bInv; sh.uniforms.scanOn = U.scanOn; sh.vertexShader = 'uniform mat4 bInv; varying vec3 vB, vBN;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 b4 = bInv * modelMatrix * vec4(transformed, 1.); vB = b4.xyz; vBN = mat3(bInv) * mat3(modelMatrix) * objectNormal;');
+    sh.fragmentShader = 'uniform float scanOn; varying vec3 vB, vBN;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n if (scanOn > .5) { ${test} }`); }; m.customProgramCacheKey = () => test; m.needsUpdate = true; return m; };
   scanU = U; const add = [];
   gltf.scene.traverse(o => { if (!o.isMesh) return; const n = o.parent?.name + '/' + o.name, mn = o.material.name;
     if (/boat_cap\//.test(n)) { const base = o.material, out = 'float s = dot(normalize(vBN), normalize(vB - vec3(0., 1.35, -5.6)));';
       o.material = patch(mine(base), out + ' if (s < .05) discard;');
-      if (!/hublot|panneau/.test(mn)) { const k = new THREE.Mesh(o.geometry, patch(Object.assign(mine(base), { depthWrite: false }), out + ' if (s >= .05) discard;')); k.material.color.set(0xb9bcc2); k.material.map = null; k.matrixAutoUpdate = false; k.matrix.copy(o.matrix); k.renderOrder = 1; k.userData.fond = true; add.push([o.parent, k]); } }
+      if (!/hublot|panneau/.test(mn)) { const k = new THREE.Mesh(o.geometry, patch(Object.assign(mine(base), { depthWrite: false }), out + ' if (s >= .05) discard;')); k.material.color.set(0xb9bcc2); k.material.map = null; k.matrixAutoUpdate = false; k.matrix.copy(o.matrix); k.renderOrder = 1; k.userData.fond = true; k.visible = false; apres.push(() => { k.visible = true; }); add.push([o.parent, k]); } }
     else if (/^boat_details|boat_stick|imoca_bridge/.test(n) || /boat_details$|boat_stick/.test(o.name)) o.material = patch(mine(o.material), 'if (abs(vB.x) < 2.0 && vB.z > -7.3 && vB.z < -4.1 && vB.y > .2 && vB.y < 1.95) discard;');
     else if (!/^boat\/|sail|cabin|cover|^RootNode\/mat$/.test(n) && !/^(mat|boom)/.test(o.name) && !/^sail/.test(mn)) o.material = patch(mine(o.material), 'if (abs(vB.x) < 1.9 && vB.z > -7.2 && vB.z < -4.2 && vB.y > .2 && vB.y < 1.9) discard;');
     else if (/^cabin\//.test(n)) o.material = patch(mine(o.material), 'if (vB.z < -4.2) discard;');
-    else if (/^boat\//.test(n) && mn === 'blanc') { o.material = mine(o.material); o.material.depthWrite = false; o.renderOrder = 1; o.material.color.set(0xc4c8ce); }
+    else if (/^boat\//.test(n) && mn === 'blanc') { o.material = mine(o.material); apres.push(() => { o.material.depthWrite = false; o.renderOrder = 1; o.material.color.set(0xc4c8ce); }); }
   });
-  add.forEach(([p, k]) => p.add(k));
+  add.forEach(([p, k]) => p.add(k)); return () => { U.scanOn.value = 1; apres.splice(0).forEach(f => f()); };
 }
+let raccorder = null;
 let scanU = null; const _sph = new THREE.Sphere(new THREE.Vector3(), 2.6), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
-function loadPano() {
+function loadPano() { drawCkDoux();
   if (!PANO || pano.loading) return pano.loading;
-  return pano.loading = createScan({ renderer, parent: boat, url: `assets/cockpit${scanSuffix()}.bin` }).then(S => {
+  return pano.loading = createScan({ renderer, scene, camera, parent: boat, url: `assets/cockpit${scanSuffix()}.bin` }).then(S => {
     scan = S; S.U.lum.value.set(...HEURES[heure].scan); S.onsort = () => { dirty = true; }; pano.ready = true; dirty = true; ckPanels.forEach(P => P.mesh.visible = true);
-    mergeScan();
+    raccorder();
   }).catch(e => console.warn('scan du cockpit indisponible', e));
 }
 function setPano() {}
@@ -676,7 +699,7 @@ const cabFond = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.2, 8.6), new THREE.M
 const inCabin = () => ck.on && camera.position.z > -4.15 && camera.position.z < 4.6 && camera.position.y < 2.1;
 function loadCabin() {
   if (cabLoading) return cabLoading; loadPano();
-  return cabLoading = createScan({ renderer, parent: boat, url: `assets/cabine${scanSuffix()}.bin`, order: 5 }).then(S => { cab = S; S.U.lum.value.set(...HEURES[heure].scan); S.onsort = () => { dirty = true; }; dirty = true;
+  return cabLoading = createScan({ renderer, scene, camera, parent: boat, url: `assets/cabine${scanSuffix()}.bin`, order: 5 }).then(S => { cab = S; S.U.lum.value.set(...HEURES[heure].scan); S.onsort = () => { dirty = true; }; dirty = true;
     gltf.scene.traverse(o => { if (o.isMesh && /^cabin/.test(o.parent?.name || o.name)) o.visible = false; }); }).catch(e => console.warn('scan de la cabine indisponible', e));
 }
 const scanSuffix = () => isMobile() || (navigator.hardwareConcurrency || 8) < 6 || CFG.scan_leger ? '-leger' : '';
@@ -691,8 +714,7 @@ function ckPt(s, X, Y, out = new THREE.Vector3()) { const P = ckPanels[s]; if (!
 const ckCellCorners = c => { const q = CKC[c]; return [[q[1], q[2]], [q[3], q[2]], [q[1], q[4]], [q[3], q[4]]].map(([X, Y]) => ckPt(q[0], X, Y)); };
 const ckCellCenter3 = c => { const q = CKC[c]; return ckPt(q[0], (q[1] + q[3]) / 2, (q[2] + q[4]) / 2); };
 function ckKidName(s) { const k = TYPO_KIDS[s], e = k && ENF.enfants.find(x => x.num === k.num); return e ? e.prenom : ''; }
-Promise.all([300, 500, 800].map(w => new FontFace('Barlow Condensed', `url(fonts/barlow-condensed-latin-${w}-normal.woff2)`, { weight: String(w) }).load().then(f => document.fonts.add(f)).catch(() => {})))
-  .then(() => { try { drawCk(); } catch (e) {} });
+Promise.all([300, 500, 800].map(w => new FontFace('Barlow Condensed', `url(fonts/barlow-condensed-latin-${w}-normal.woff2)`, { weight: String(w) }).load().then(f => document.fonts.add(f)).catch(() => {})).concat(TYPO_KIDS.map(k => k.pret))).then(() => { POLICES.pret(); });
 const hex3 = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const CKSTART = [0, 0]; CKC.forEach((q, i) => { if (q[0] === 1 && !CKSTART[1]) CKSTART[1] = i; });
 const ckNum = c => c - CKSTART[CKC[c][0]] + 1;
@@ -730,16 +752,16 @@ function kidDuo(kid, k) {                       // les tons du portrait (calcul�
   pc.putImageData(im, 0, 0); c.imageSmoothingQuality = 'high'; c.drawImage(P, 0, 0, w, h);
   kid.duo = { k, cv: C }; return C;
 }
-function drawPortrait(ctx, kid, side, k) {      // chaque place est une case : le nom la remplit exactement (justifié), aucun mot n'en recouvre un autre
+function* drawPortrait(ctx, kid, side, k) {      // chaque place est une case : le nom la remplit exactement (justifié), aucun mot n'en recouvre un autre
   const X = kid.area[0] * k, Y = kid.area[1] * k, w = Math.ceil(kid.area[2] * k), h = Math.ceil(kid.area[3] * k);
   const T = document.createElement('canvas'); T.width = w; T.height = h; const t = T.getContext('2d'); t.textAlign = 'left'; t.textBaseline = 'middle'; t.fillStyle = '#000';
   for (let c = 0; c < CKC.length; c++) {
     const q = CKC[c]; if (q[0] !== side) continue;
     const lv = LIVE.on && DS.zone === 'ck' && c === DS.ck, i = lv ? 0 : ckOwner[c], nm = lv ? (`${LIVE.p} ${LIVE.n}`.trim() || 'Ton nom') : i >= 0 ? D[i].p + ' ' + D[i].n : 'Ton nom ici', bx = q[1] * k - X, by = q[2] * k - Y, bw = (q[3] - q[1]) * k, bh = (q[4] - q[2]) * k, fz = q[5] * k * 1.12;
     t.font = `800 ${fz}px ${STICK_FONT}`; const tw = t.measureText(nm).width || 1; let sx = bw / tw, sy = 1; if (sx < 0.62) { sy = sx / 0.62; }
-    t.save(); t.translate(bx, by + bh * 0.53); t.scale(sx, sy); t.globalAlpha = i >= 0 ? 1 : 0.5; t.fillText(nm, 0, 0); t.restore();
+    if (c % 24 === 23) yield; t.save(); t.translate(bx, by + bh * 0.53); t.scale(sx, sy); t.globalAlpha = i >= 0 ? 1 : 0.5; t.fillText(nm, 0, 0); t.restore();
   }
-  const duo = kidDuo(kid, k); t.globalCompositeOperation = 'source-in'; t.drawImage(duo, 0, 0); t.globalCompositeOperation = 'source-over';
+  yield; const duo = kidDuo(kid, k); yield; t.globalCompositeOperation = 'source-in'; t.drawImage(duo, 0, 0); t.globalCompositeOperation = 'source-over';
   const fade = (cv, g) => { g.save(); g.globalCompositeOperation = 'destination-in'; const gr = g.createLinearGradient(0, h * 0.84, 0, h); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.restore(); };
   fade(T, t); const W2 = document.createElement('canvas'); W2.width = w; W2.height = h; const w2 = W2.getContext('2d'); w2.drawImage(duo, 0, 0); fade(W2, w2);
   ctx.globalAlpha = 0.3; ctx.drawImage(W2, X, Y); ctx.globalAlpha = 1; ctx.drawImage(T, X, Y);   // lavis léger de la photo sous les noms : sur la coque blanche, le visage reste lisible
@@ -782,10 +804,13 @@ function typoLogos(ctx, X, Y, w, h, k) {
   for (let r = 0; r < 3; r++) for (let cI = 0; cI < 2; cI++) card(X + cI * (pw + g), y + r * (ph + g), pw, ph, 'Partenaire', 'logo', false);
 }
 let ckSel = -1;
-function drawCk() {
+let ckDessin = 0, ckFait = false; POLICES.ok.then(() => { POLICES.la = true; });
+function drawCk() { TYPO_KIDS.forEach(k => k.lire()); ckDessin++; ckFait = !!POLICES.la; for (const x of ckEtapes()); }                       // tout de suite (choix d'une place, nom en direct…)
+async function drawCkDoux() { TYPO_KIDS.forEach(k => k.lire()); await POLICES.ok; if (ckFait) return; ckFait = true; const my = ++ckDessin; let t0 = performance.now(); for (const x of ckEtapes()) { if (performance.now() - t0 < 5) continue; await new Promise(r => setTimeout(r, 12)); if (my !== ckDessin) return; t0 = performance.now(); } }
+function* ckEtapes() {
   const ctx = ckCanvas.getContext('2d'), W = ckCanvas.width, H = ckCanvas.height, hp = ckHeadPx(), k = W / CKR[0];
   ctx.clearRect(0, 0, W, H);
-  TYPO_KIDS.forEach((kid, s) => drawPortrait(ctx, kid, s, k)); drawLogos();
+  for (let s = 0; s < TYPO_KIDS.length; s++) yield* drawPortrait(ctx, TYPO_KIDS[s], s, k); drawLogos();
   if (pickMode && DS.zone === 'ck') {                      // choix d'une place : les cases libres en vert, la place choisie en rouge
     for (let c = 0; c < CKC.length; c++) {
       if (ckOwner[c] >= 0 && c !== ckSel) continue;
@@ -862,13 +887,13 @@ const navPose = (s, th, d) => { const P = new THREE.Vector3(), T = new THREE.Vec
 const STB_SLOT = [[0.95, 7], [0.45, 1.8]];
 const stbIn = (t, sT, thE, dT) => [[t, sT, thE + STB_SLOT[0][0], STB_SLOT[0][1]], [t + 2.2, sT, thE + STB_SLOT[1][0], STB_SLOT[1][1]], [t + 4.2, sT, thE, dT]];
 const stbOut = (t, s0, thE, d0) => [[t, s0, thE, d0], [t + 2.0, s0, thE + STB_SLOT[1][0], STB_SLOT[1][1]], [t + 4.0, s0, thE + STB_SLOT[0][0], STB_SLOT[0][1]]];
-function flyPath(pts, ms, my) {      // pts = [{p, t, u}] ; trajectoire Catmull-Rom pour p, lissée pour t et u
+function flyPath(pts, ms, my, elan = false) {      // pts = [{p, t, u}] ; trajectoire Catmull-Rom pour p, lissée pour t et u
   return new Promise(res => {
     const n = pts.length - 1, t0 = performance.now(); nav.auto = true;
     const cr = (a, b, c, d, u) => { const u2 = u * u, u3 = u2 * u; return b.clone().multiplyScalar(2).add(c.clone().sub(a).multiplyScalar(u)).add(a.clone().multiplyScalar(2).sub(b.clone().multiplyScalar(5)).add(c.clone().multiplyScalar(4)).sub(d).multiplyScalar(u2)).add(b.clone().multiplyScalar(3).sub(a).sub(c.clone().multiplyScalar(3)).add(d).multiplyScalar(u3)).multiplyScalar(0.5); };
     (function st(now) {
       if (my !== token) { camOverride = null; nav.auto = false; return res(false); }
-      const e0 = Math.min(1, (now - t0) / ms), e = e0 * e0 * (3 - 2 * e0), f = e * n, i = Math.min(n - 1, Math.floor(f)), u = f - i;
+      const e0 = clamp((now - t0) / ms, 0, 1), e = elan ? 1 - Math.pow(1 - e0, 1.7) : e0 * e0 * (3 - 2 * e0), f = e * n, i = Math.min(n - 1, Math.floor(f)), u = f - i;
       const P = cr(pts[Math.max(0, i - 1)].p, pts[i].p, pts[i + 1].p, pts[Math.min(n, i + 2)].p, u);
       const us = u * u * (3 - 2 * u), T = pts[i].t.clone().lerp(pts[i + 1].t, us), U = pts[i].u.clone().lerp(pts[i + 1].u, u).normalize();
       const f0 = pts[i].f ?? BASE_FOV, f1 = pts[i + 1].f ?? BASE_FOV;
@@ -993,7 +1018,7 @@ function adapt(now) {
   resize();
 }
 let lastLOD = 0, clock0 = performance.now(), lastFrame = performance.now(), lastRender = 0;
-function frame(now) {
+function frame(now, seule = false) {
   const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
   if (!nav.auto) {
     if (!dragging && Math.abs(nav.vs) > 1e-4) { nav.ts += nav.vs * dt; nav.vs *= Math.exp(-dt * 3.5); }
@@ -1016,7 +1041,7 @@ function frame(now) {
     renderer.render(scene, camera); lastRender = now; dirty = false; if (REC.draw) REC.draw(now);
     updateOverlays();
   }
-  requestAnimationFrame(frame);
+  if (seule !== true) requestAnimationFrame(frame);
 }
 function updateOverlays() {
   const h = hOf(nav.s); setAlti(h);
@@ -1118,12 +1143,12 @@ function setAlti(h) {
 
 /* =====================================================================  son */
 const SND = { ctx: null, buf: {}, raw: {}, on: true, master: null, rope: null, ropeG: null, amb: null, ambG: null };
-['rope_loop', 'brake', 'clack', 'release', 'ambience_loop'].forEach(n => fetch('audio/' + n + '.wav').then(r => r.arrayBuffer()).then(b => SND.raw[n] = b).catch(() => {}));
+const lireSons = () => SND.lu ||= Promise.all(['rope_loop', 'brake', 'clack', 'release', 'ambience_loop'].map(n => fetch('audio/' + n + '.wav').then(r => r.arrayBuffer()).then(b => SND.raw[n] = b).catch(() => {})));
 function audioInit() {
   try { if (!SND.ctx) { SND.ctx = new (window.AudioContext || window.webkitAudioContext)(); SND.master = SND.ctx.createGain(); SND.master.connect(SND.ctx.destination); }
         SND.ctx.resume && SND.ctx.resume(); SND.master.gain.value = SND.on ? 1 : 0; } catch (e) { SND.ctx = null; }
 }
-async function decodeAll() { if (!SND.ctx) return; await Promise.all(Object.keys(SND.raw).map(async n => { if (SND.buf[n]) return; try { SND.buf[n] = await new Promise((res, rej) => SND.ctx.decodeAudioData(SND.raw[n].slice(0), res, rej)); } catch (e) {} })); }
+async function decodeAll() { if (!SND.ctx) return; await Promise.race([lireSons(), sleep(1500)]); await Promise.all(Object.keys(SND.raw).map(async n => { if (SND.buf[n]) return; try { SND.buf[n] = await new Promise((res, rej) => SND.ctx.decodeAudioData(SND.raw[n].slice(0), res, rej)); } catch (e) {} })); }
 function shot(n, g = 1) { if (!SND.ctx || !SND.buf[n]) return; const s = SND.ctx.createBufferSource(), gg = SND.ctx.createGain(); s.buffer = SND.buf[n]; gg.gain.value = g; s.connect(gg).connect(SND.master); if (SND.recBus) gg.connect(SND.recBus); s.start(); return { s, g: gg }; }
 function loopS(n, g) { if (!SND.ctx || !SND.buf[n]) return [null, null]; const s = SND.ctx.createBufferSource(), gg = SND.ctx.createGain(); s.buffer = SND.buf[n]; s.loop = true; gg.gain.value = g; s.connect(gg).connect(SND.master); if (SND.recBus) gg.connect(SND.recBus); s.start(); return [s, gg]; }
 function ropeOn() { if (SND.rope || !SND.ctx) return; [SND.rope, SND.ropeG] = loopS('rope_loop', 0); }
@@ -2688,6 +2713,7 @@ function leaveLanding(to) { landingSpin = false; nav.cy = nav.el = undefined; st
   const tk = token; if (to) to(); if (ck.on && token === tk) { nav.s = nav.ts; nav.th = nav.tth; nav.d = nav.td; leaveCockpit(); } }
 // intro : plan large sur le bateau qui navigue, puis un cycle : un nom à bâbord, un nom du portrait bâbord du cockpit,
 // un nom à tribord (en passant par l'arrière du foc), un nom du portrait tribord ; et on recommence avec d'autres noms
+const OUVERTURE = (V = (x, y, z) => new THREE.Vector3(x, y, z), WIDE = isMobile() ? 46 : 44) => [{ p: V(10.5, 2.6, -13), t: V(0, 3.6, 1), u: WUP.clone(), f: 44 }, { p: V(11, 2.3, 3), t: V(0, 3.8, 5), u: WUP.clone(), f: 44 }, { p: V(10, 3.4, 22), t: V(0, 7, 3), u: WUP.clone(), f: 42 }, navPose(12, 1.35, WIDE)];
 async function introLoop(go = -1) {
   const my = ++token, WIDE = isMobile() ? 46 : 44, TAU = Math.PI * 2;
   const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -2697,12 +2723,12 @@ async function introLoop(go = -1) {
   const near = (th, ref) => th + TAU * Math.round((ref - th) / TAU);      // même angle, au tour le plus proche de ref
   const label = o => `${o.p} ${o.n}${o.v >= 0 ? ' · ' + VILLES[o.v] : ''}`;
   const hold = async () => { await sleep(3400); $('spot').classList.remove('show'); spotSlot = -1; spotCk = -1; dirty = true; return live(); };
-  loadPano(); const chap = k => document.querySelectorAll('#chap button').forEach((b, i) => b.setAttribute('aria-pressed', i === k)); chap(Math.max(0, go));
+  if (go >= 0) loadPano(); const chap = k => document.querySelectorAll('#chap button').forEach((b, i) => b.setAttribute('aria-pressed', i === k)); chap(Math.max(0, go));
   nav.cy = 12; nav.el = -0.15;                        // plan large : on vise la coque et les voiles, horizon dans le cadre
   if (go < 0) { nav.auto = false; nav.s = nav.ts = 12; nav.th = nav.tth = 0.95; nav.d = nav.td = WIDE * 1.25; dirty = true; }
   // ouverture : au ras de l'eau le long de la coque, on double l'étrave, puis le bateau entier se découvre
   if (go < 0) { nav.th = nav.tth = 1.35; nav.d = nav.td = WIDE; } const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  if (go < 0 && !reduce && !await flyPath([{ p: V(10.5, 2.6, -13), t: V(0, 3.6, 1), u: WUP.clone(), f: 44 }, { p: V(11, 2.3, 3), t: V(0, 3.8, 5), u: WUP.clone(), f: 44 }, { p: V(10, 3.4, 22), t: V(0, 7, 3), u: WUP.clone(), f: 42 }, navPose(12, 1.35, WIDE)], 10500, my) || !live()) return;
+  if (go < 0 && !reduce && !await flyPath(OUVERTURE(), 10500, my, true) || !live()) return;
   if (go === 0) {                                     // « Le bateau » : tour au large, puis le cycle reprend
     if (ck.on) { if (!await leaveCockpitVia([{ p: V(6, 5, -18), t: V(0, 4, -3), u: WUP.clone(), f: BASE_FOV }], [12, 0.2, WIDE], 5200, my) || !live()) return; }
     else if (Math.cos(nav.th) < 0 && nav.d < 6) { if (!await flyKeys([...stbOut(0, nav.s, nav.th, nav.d), [7.5, 12, near(4.4, nav.th), WIDE]], my) || !live()) return; }
@@ -2730,7 +2756,7 @@ async function introLoop(go = -1) {
     return hold();
   }
   async function ckName(k) {                          // le portrait k du cockpit (0 = bâbord, 1 = tribord), puis un nom dessus
-    chap(2); const v = ckViewPanel(k);
+    if (loadPano()) await Promise.race([pano.loading, sleep(12000)]); if (!live()) return false; chap(2); const v = ckViewPanel(k);
     if (Math.cos(nav.th) < 0 && nav.d < 6) {          // depuis un nom de tribord : on ressort par l'arrière du foc
       if (!await flyKeys(stbOut(0, nav.s, nav.th, nav.d), my) || !live()) return false;
       if (!await enterCockpit(v, my, [STB_AFT], true) || !live()) return false;
@@ -2759,7 +2785,7 @@ $('lShare').onclick = () => openShare('site');
 document.querySelector('.tag').addEventListener('click', () => { if (app.dataset.view !== 'don') showLanding(); });
 $('gl').addEventListener('pointerdown', () => { if (landingSpin && app.dataset.view === 'landing') document.querySelectorAll('#chap button').forEach(b => b.setAttribute('aria-pressed', false)); if (landingSpin) { landingSpin = false; stopAuto(); token++; } });
 
-renderStats(); drawCk();
+renderStats();
 function fromHash() {
   const h = decodeURIComponent(location.hash.slice(1)); if (!h) return;
   if (h === 'don') return startDon();
@@ -2769,21 +2795,21 @@ function fromHash() {
 }
 addEventListener('hashchange', fromHash);
 // contrôle au démarrage : on photographie le bateau seul en petit ; s'il sort noir (pilote graphique capricieux), on change d'éclairage jusqu'à une image correcte
-const RENDU = { etape: 0, mesures: [] };
+const RENDU = { etape: 0, mesures: [] }, LOIN = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e5)];
 function mesureRendu() {
   const S = 48, rt = new THREE.WebGLRenderTarget(S, S), cam = new THREE.PerspectiveCamera(40, 1, 0.05, 200), px = new Uint8Array(S * S * 4), vis = [], out = [];
   scene.traverse(o => { if (o === dome || o === sea.mesh || o === sea.spray) { vis.push([o, o.visible]); o.visible = false; } });
-  const bg = scene.background; scene.background = null; setRig(0); rig.updateMatrixWorld(true);
+  const bg = scene.background; scene.background = null; setRig(0); rig.updateMatrixWorld(true); renderer.clippingPlanes = LOIN;
   for (const [P, T] of [[[30, 6, 4], [0, 9, 0]], [[1.7, 9, -0.9], [0.05, 9, -0.95]]]) {
     cam.position.set(...P).applyMatrix4(boat.matrixWorld); cam.lookAt(new THREE.Vector3(...T).applyMatrix4(boat.matrixWorld)); cam.updateMatrixWorld(true);
     renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam); renderer.readRenderTargetPixels(rt, 0, 0, S, S, px);
     const m = []; for (let i = 0; i < px.length; i += 4) m.push(Math.max(px[i], px[i + 1], px[i + 2])); m.sort((a, b) => b - a); out.push(m[Math.floor(m.length * 0.06)]);
   }
-  renderer.setRenderTarget(null); rt.dispose(); scene.background = bg; vis.forEach(([o, v]) => o.visible = v); RENDU.mesures.push(out.join('/')); return Math.min(...out);
+  renderer.clippingPlanes = []; renderer.setRenderTarget(null); rt.dispose(); scene.background = bg; vis.forEach(([o, v]) => o.visible = v); RENDU.mesures.push(out.join('/')); return Math.min(...out);
 }
 function simplifier(garderEnv) {                       // matières simples, sans ambiance calculée : le rendu le plus sûr
   const cache = new Map(); scene.traverse(o => { if (!o.isMesh || !o.material || !o.material.isMeshStandardMaterial) return; const m = o.material; let n = cache.get(m);
-    if (!n) { n = new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, vertexColors: m.vertexColors, polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits, depthWrite: m.depthWrite }); n.name = m.name; cache.set(m, n); }
+    if (!n) { n = new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, vertexColors: m.vertexColors, polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits, depthWrite: m.depthWrite }); n.name = m.name; if (m.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) { n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; } cache.set(m, n); }
     o.material = n; if (o.userData.tile) o.userData.tile.mat = n; });
 }
 function controleRendu() {
@@ -2795,7 +2821,6 @@ function controleRendu() {
   } catch (e) { RENDU.mesures.push(String(e)); }
   app.dataset.rendu = RENDU.etape; console.info('rendu', RENDU.etape, RENDU.mesures.join(' '));
 }
-controleRendu();
 const HEURES = {      //        soleil/lune : couleur, force, hauteur ; ambiance ; mer ; scan ; lampe
   jour: { t: [0, 0], c: 0xfff0da, i: 2.45, el: null, env: 0.72, hemi: 0.35, fill: 0.35, sail: 1, amb: 1, mer: [1, 1, 1], sp: [1, .92, .78], scan: [1, 1, 1], lamp: 0, nom: 'Jour' },
   couchant: { t: [1, 0], c: 0xffa060, i: 2.1, el: 9, env: 0.85, hemi: 0.22, fill: 0.22, sail: 0.95, amb: 0.8, mer: [.52, .40, .42], sp: [1, .55, .26], scan: [.96, .80, .68], lamp: 0.2, nom: 'Couchant' },
@@ -2813,9 +2838,28 @@ function setHeure(k) {
   app.dataset.heure = k; const b = $('btnHeure'); b.title = `Lumière : ${H.nom}. Toucher pour changer`; b.setAttribute('aria-label', b.title); $('heureTxt').textContent = H.nom;
 }
 $('btnHeure').onclick = () => { const o = ['jour', 'couchant', 'nuit']; setHeure(o[(o.indexOf(heure) + 1) % 3]); };
-{ const q = new URLSearchParams(location.search).get('heure') || CFG.heure || 'auto'; app.dataset.heure = 'jour'; setHeure(HEURES[q] ? q : heureAuto()); }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); let n = 9; try { n = +(sessionStorage.getItem('ic-gl') || 0); sessionStorage.setItem('ic-gl', n + 1); } catch (x) {} if (n < 2) location.reload(); });
+/* ---------- lever de rideau : les programmes de la carte graphique se préparent en parallèle, deux images sont calculées sous le rideau,
+   puis le bateau apparaît déjà en route. Rien de lourd ensuite : cockpit, portraits et sons arrivent par petits morceaux. */
+async function preparer() {
+  const vide = new THREE.Scene(), rt = new THREE.WebGLRenderTarget(4, 4), limite = (p, ms) => Promise.race([p, sleep(ms)]);
+  const etat = (cible, plans) => { renderer.clippingPlanes = plans; renderer.setRenderTarget(cible); renderer.render(vide, camera); };
+  try {
+    etat(null, []); const p1 = renderer.compileAsync(scene, camera); sea.compile();
+    etat(rt, LOIN); const p2 = renderer.compileAsync(scene, camera); renderer.clippingPlanes = []; renderer.setRenderTarget(null);
+    await limite(p2, 9000); avance('gpu', 0.45); jalon('gpu1'); controleRendu(); if (RENDU.etape) { etat(null, []); await limite(renderer.compileAsync(scene, camera), 9000); }
+    etat(null, []); await limite(Promise.all([p1, renderer.compileAsync(scene, camera)]), 9000); avance('gpu', 0.8); jalon('gpu2');
+  } catch (e) { console.warn('préparation', e); renderer.clippingPlanes = []; renderer.setRenderTarget(null); }
+  rt.dispose();
+}
+const accueil = !location.hash;
+raccorder = mergeScan(); await preparer();                    // le contrôle se fait de jour ; l'heure du visiteur est posée ensuite
+{ const q = new URLSearchParams(location.search).get('heure') || CFG.heure || 'auto'; app.dataset.heure = 'jour'; setHeure(HEURES[q] ? q : heureAuto()); }
+if (accueil) { nav.cy = 12; nav.el = -0.15; nav.s = nav.ts = 12; nav.d = nav.td = 44; nav.th = nav.tth = 1.35; if (!reduce) { const o = OUVERTURE()[0]; camOverride = { p: o.p, t: o.t, u: o.u, f: o.f }; } }
+for (let i = 0; i < 2; i++) { clock0 = lastFrame = performance.now(); dirty = true; frame(performance.now(), true); await new Promise(r => setTimeout(r, 0)); }
+jalon('image'); camOverride = null; avance('gpu', 1); clock0 = lastFrame = performance.now();
+if (accueil) showLanding(); else fromHash();
 requestAnimationFrame(frame);
-setTimeout(() => $('loading').classList.add('done'), 150);
-if (!location.hash) showLanding(); else fromHash();
-window.__dbg = {}; window.__mat = { camPos: () => camera.position.toArray(), setHeure, hauteurSoleil, enterCabin, get cab() { return cab; }, loadCabin, DS, LIVE, RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
+requestAnimationFrame(() => requestAnimationFrame(() => { $('loading').classList.add('done'); jalon('rideau'); app.dataset.pret = 1; setTimeout(() => { app.dataset.fini = 1; }, 1000); const c = window.__clic; window.__clic = null; document.removeEventListener('click', window.__garde, true); if (c && c.isConnected) c.click(); console.info('chargement (ms)', JSON.stringify(DEB)); }));
+setTimeout(loadPano, accueil ? 1800 : 300); setTimeout(lireSons, 6000);
+window.__dbg = {}; window.__mat = { DEB, camPos: () => camera.position.toArray(), setHeure, hauteurSoleil, enterCabin, get cab() { return cab; }, loadCabin, DS, LIVE, RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };

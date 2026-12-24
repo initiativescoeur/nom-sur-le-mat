@@ -2,9 +2,13 @@
    profondeur que le bateau. Tri d'arrière en avant dans un fil séparé. Scan : Ulysse Nizet, CC BY 4.0 (préparé par outils-scan/). */
 import * as THREE from 'three';
 
-async function lire(url) {
-  let buf; const r = await fetch(url).catch(() => null);
-  if (r && r.ok) buf = await r.arrayBuffer(); else { const b = (await import(new URL(url.replace(/\.bin$/, '-bin.js'), import.meta.url))).default; buf = Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer; }
+// lecture et décodage : dans le fil séparé, pour que le bateau continue de naviguer pendant ce temps
+async function lire(url, texte) {
+  let buf = null; if (!texte) { const r = await fetch(url).catch(() => null); if (r && r.ok) buf = await r.arrayBuffer(); }
+  if (!buf || new Uint8Array(buf, 0, 1)[0] === 0x3c) {              // hébergeur qui refuse les fichiers binaires : copie encodée en texte
+    const r = await fetch(url.replace(/\.bin$/, '-bin.js')); if (!r.ok) throw new Error(url); const s = new Uint8Array(await r.arrayBuffer()), T = new Uint8Array(256), a = s.indexOf(34) + 1; let z = s.lastIndexOf(34); while (s[z - 1] === 61) z--;
+    for (let i = 0; i < 64; i++) T['ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.charCodeAt(i)] = i;
+    const o = new Uint8Array((z - a) * 3 >> 2); for (let i = a, j = 0; i < z; i += 4) { const v = T[s[i]] << 18 | T[s[i + 1]] << 12 | (i + 2 < z ? T[s[i + 2]] << 6 : 0) | (i + 3 < z ? T[s[i + 3]] : 0); o[j++] = v >> 16; if (j < o.length) o[j++] = v >> 8; if (j < o.length) o[j++] = v; } buf = o.buffer; }
   const h = new Uint8Array(buf, 0, 2); if (h[0] === 0x1f && h[1] === 0x8b) buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   const dv = new DataView(buf), n = dv.getUint32(4, true), f = o => dv.getFloat32(o, true), mn = [f(8), f(12), f(16)], mx = [f(20), f(24), f(28)], ls = [f(32), f(36)], b = new Uint8Array(buf); let o = 40;
   const pos = new Uint16Array(n * 3), W = 2048, H = Math.ceil(n / W), tex = new Uint32Array(W * H * 4);
@@ -14,13 +18,17 @@ async function lire(url) {
     tex[j + 2] = b[q + i] | b[q + n + i] << 8 | b[q + 2 * n + i] << 16 | b[c + 3 * n + i] << 24; tex[j + 3] = b[c + i] | b[c + n + i] << 8 | b[c + 2 * n + i] << 16 | b[s + 2 * n + i] << 24; }
   return { n, mn, mx, ls, pos, tex, W, H };
 }
-const WORKER = `let P, n, mn, sc, idx, cnt; onmessage = e => { const d = e.data; if (d.pos) { P = d.pos; n = P.length / 3; mn = d.mn; sc = d.sc; idx = new Uint16Array(n); cnt = new Uint32Array(65536); return; }
+const WORKER = `let P, n, mn, sc, idx, cnt; const poser = D => { P = D.pos; n = D.n; mn = D.mn; sc = D.mx.map((v, i) => (v - D.mn[i]) / 65535); idx = new Uint16Array(n); cnt = new Uint32Array(65536); };
+  onmessage = async e => { const d = e.data; if (d.D) return poser(d.D); if (d.url) { try { const D = await lire(d.url, d.texte); poser(D); postMessage({ n: D.n, mn: D.mn, mx: D.mx, ls: D.ls, W: D.W, H: D.H, tex: D.tex }, [D.tex.buffer]); } catch (x) { postMessage({ erreur: String(x) }); } return; }
   const [a, b, c] = d.dir, x = a * sc[0], y = b * sc[1], z = c * sc[2]; let lo = Math.min(x, 0) + Math.min(y, 0) + Math.min(z, 0), hi = Math.max(x, 0) + Math.max(y, 0) + Math.max(z, 0); const k = 65535 / (65535 * (hi - lo) || 1), l = lo * 65535;
   cnt.fill(0); for (let i = 0, j = 0; i < n; i++, j += 3) { const v = 65535 - ((P[j] * x + P[j + 1] * y + P[j + 2] * z - l) * k | 0); idx[i] = v; cnt[v]++; }
-  let s = 0; for (let i = 0; i < 65536; i++) { const t = cnt[i]; cnt[i] = s; s += t; } const o = new Uint32Array(d.buf); for (let i = 0; i < n; i++) o[cnt[idx[i]]++] = i; postMessage(o.buffer, [o.buffer]); };`;
+  let s = 0; for (let i = 0; i < 65536; i++) { const t = cnt[i]; cnt[i] = s; s += t; } const o = new Uint32Array(d.buf); for (let i = 0; i < n; i++) o[cnt[idx[i]]++] = i; postMessage(o.buffer, [o.buffer]); };\n` + lire.toString();
 
-export async function createScan({ renderer, parent, url, order = 5 }) {
-  const D = await lire(url), sc = D.mx.map((v, i) => (v - D.mn[i]) / 65535);
+export async function createScan({ renderer, scene, camera, parent, url, order = 5 }) {
+  const abs = new URL(url, import.meta.url).href, texte = document.documentElement.dataset.bin === 'js', w = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' })));
+  let D = await new Promise(r => { w.onmessage = e => r(e.data); w.onerror = () => r({ erreur: 1 }); w.postMessage({ url: abs, texte }); });
+  if (D.erreur) { D = await lire(abs, texte); w.postMessage({ D: { pos: D.pos, n: D.n, mn: D.mn, mx: D.mx } }); }      // fil séparé sans accès au réseau : on lit ici
+  const sc = D.mx.map((v, i) => (v - D.mn[i]) / 65535);
   const tex = new THREE.DataTexture(D.tex, D.W, D.H, THREE.RGBAIntegerFormat, THREE.UnsignedIntType); tex.internalFormat = 'RGBA32UI'; tex.needsUpdate = true;
   const geo = new THREE.InstancedBufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); geo.setIndex([0, 1, 2, 0, 2, 3]);
   const ia = new THREE.InstancedBufferAttribute(new Uint32Array(D.n), 1); ia.gpuType = THREE.IntType; ia.setUsage(THREE.DynamicDrawUsage); for (let i = 0; i < D.n; i++) ia.array[i] = i; geo.setAttribute('id', ia); geo.instanceCount = D.n;
@@ -42,8 +50,8 @@ export async function createScan({ renderer, parent, url, order = 5 }) {
   // 1) les couleurs, mélangées d'arrière en avant ; 2) la profondeur du cœur des taches, pour que noms et portraits passent derrière les bouts et les winchs
   const m1 = new THREE.Mesh(geo, mk('void main(){ float d = dot(vP, vP); if (d > 6.76) discard; float k = vC.a * exp(-.5 * d) * a; if (k < .004) discard; o = vec4(vC.rgb * lum * k, k); }', { depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
   const m2 = new THREE.Mesh(geo, mk('void main(){ float d = dot(vP, vP); if (vC.a * exp(-.5 * d) * a < .5) discard; o = vec4(0.); }', { depthWrite: true, colorWrite: false }));
-  m1.renderOrder = order; m2.renderOrder = order + 1; const g = new THREE.Group(); for (const m of [m1, m2]) { m.frustumCulled = false; g.add(m); } parent.add(g);
-  const w = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' }))); w.postMessage({ pos: D.pos, mn: D.mn, sc });
+  m1.renderOrder = order; m2.renderOrder = order + 1; const g = new THREE.Group(); for (const m of [m1, m2]) { m.frustumCulled = false; g.add(m); }
+  if (camera) await Promise.race([renderer.compileAsync(g, camera, scene).catch(() => {}), new Promise(r => setTimeout(r, 6000))]); parent.add(g);
   let busy = false, spare = new Uint32Array(D.n).buffer, last = new THREE.Vector3(), waiters = []; const mv = new THREE.Matrix4(), dir = new THREE.Vector3();
   w.onmessage = e => { spare = ia.array.buffer; ia.array = new Uint32Array(e.data); ia.needsUpdate = true; busy = false; waiters.splice(0).forEach(f => f()); if (api.onsort) api.onsort(); };
   const api = { group: g, U, n: D.n,
