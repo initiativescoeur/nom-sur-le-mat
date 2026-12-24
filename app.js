@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSea, swellAt, SEA_Y } from './mer.js';
+import { createScan } from './scan.js';
 import { UltraHDRLoader } from 'three/addons/loaders/UltraHDRLoader.js';
 
 const $ = id => document.getElementById(id);
@@ -226,7 +227,7 @@ const CK_EYE0 = new THREE.Vector3(0, 1.36, -4.9); let seaT = 0;
 const sea = createSea({ renderer, scene, rig, sun, sunDir, skyGLSL: SKY_GLSL, skyUniforms: skyU, nmap: wn, ecume, mobile: isMobile(), amp: CFG.mer_amplitude ?? 1 });
 function seaStep(t) {
   seaT = t; const close = nav.d < 1.3 && !camOverride && !ck.on, inside = ck.on && PANO && pano.a > 0.97;
-  rig.updateMatrixWorld(true); sea.update(t, t * BOAT_SPEED, BOAT_SPEED, camera, [dome], { calm: close || inside });
+  rig.updateMatrixWorld(true); sea.update(t, t * BOAT_SPEED, BOAT_SPEED, camera, scan ? [dome, scan.group] : [dome], { calm: close || inside }); if (scan) { const cp = camera.position; scanU.bInv.value.copy(boat.matrixWorld).invert(); scan.U.dehors.value = cp.z < -7.3 || cp.z > -4.2 || Math.abs(cp.x) > 1.95 || cp.y > 2.2 ? 1 : 0; _sph.center.set(0, 1.4, -5.7).applyMatrix4(boat.matrixWorld); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); scan.group.visible = _fr.intersectsSphere(_sph); scan.update(camera); }
 }
 
 // --- modèle du bateau (visite 3D d'Ulysse, déco 2026) : on retire le fût d'origine (très simplifié) et on pose le mât lissé
@@ -539,9 +540,10 @@ function setRig(t) {                                    // gîte au vent, tangag
   RIGV.set(0, 0.6, 0); rig.position.copy(RIGV).sub(RIGV.applyQuaternion(rig.quaternion)); rig.position.y += still * 0.8 * (h(0, 0) + hb + hs) / 3 - 0.16;
 }
 let lastH = 0;
+let panPx = 0;
 function resize() {
-  if (REC.on) return;
-  const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true;
+  if (REC.on) return; panPx = innerWidth > 860 ? $('panel').offsetWidth + 24 : 0;
+  const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; if (panPx) camera.setViewOffset(w, h, panPx / 2, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); dirty = true;
   if (lastH && spotSlot >= 0 && !nav.auto && Math.abs(h - lastH) > 40) nav.td = closeD();   // le panneau a changé de taille : on garde le nom lisible
   lastH = h;
 }
@@ -595,7 +597,7 @@ const CKR = CK.ref || [4096, Math.round(4096 * CK.h / CK.w)], CKC = CK.cells;
 const CKG = Object.assign({ oeil: [-0.03, 1.85, -5.65], h: 0.76,
   murs: [{ a: -0.2640, bz: -0.2598, cy: 0.2015, y: 1.46, z: -4.80 }, { a: 0.2039, bz: 0.2598, cy: -0.2014, y: 1.46, z: -4.80 }],
   cloison: { c: [-0.03, 1.55, -4.31], w: 1.7, h: 0.68 } }, CK.geo || {});
-const ckEye = new THREE.Vector3(...(PANO ? PANO.oeil : CKG.oeil));
+const CK_HOME = new THREE.Vector3(-0.03, 1.66, -6.0), ckEye = CK_HOME.clone();      // ckEye : l'œil, qui se déplace dans le cockpit ; CK_HOME : debout, au centre
 const ckLamp = new THREE.PointLight(0xfff1dd, 1.6, 3.4, 1.6); ckLamp.position.set(ckEye.x, 2.05, ckEye.z + 0.2); boat.add(ckLamp);
 const CKS = CKG.h / ((CK.portraits[0] || { area: [0, 0, 1, 1547] }).area[3]);   // mètres par pixel de référence sur les parois
 const ckHeadPx = () => ckCanvas.height * CK.head / CK.h;
@@ -611,7 +613,7 @@ const ckPanels = TYPO_KIDS.map((kid, s) => {
     const B = PANO.panneaux[s], V3 = v => new THREE.Vector3(...v), TL = V3(B.TL);
     R = V3(B.R).normalize(); U = V3(B.U).normalize(); N = R.clone().cross(U).normalize(); if (N.dot(V3(B.n)) < 0) N.negate();
     h = Math.min(0.71 * B.H, 0.94 * B.W * a[3] / a[2]); w = h * a[2] / a[3];
-    C = TL.clone().addScaledVector(R, B.W / 2).addScaledVector(U, -(0.05 * B.H + h / 2)).addScaledVector(N, 0.004);
+    C = TL.clone().addScaledVector(R, B.W / 2).addScaledVector(U, -(0.05 * B.H + h / 2)).addScaledVector(N, 0.014);
   } else {
     const M = CKG.murs[s], cx = M.a + M.bz * M.z + M.cy * M.y; N = new THREE.Vector3(1, -M.cy, -M.bz).normalize().multiplyScalar(-Math.sign(cx));
     U = WUP.clone().addScaledVector(N, -N.y).normalize(); R = N.clone().negate().cross(U).normalize();   // regard = −N, droite = regard × haut
@@ -619,8 +621,8 @@ const ckPanels = TYPO_KIDS.map((kid, s) => {
   }
   const geo = new THREE.PlaneGeometry(w, h), uv = geo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (a[0] + uv.getX(i) * a[2]) / CKR[0], 1 - (a[1] + (1 - uv.getY(i)) * a[3]) / CKR[1]);
-  const mesh = new THREE.Mesh(geo, PANO ? new THREE.MeshBasicMaterial({ map: ckTex, color: 0xe4e4e4, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, toneMapped: false }) : printMat(ckTex));
-  if (PANO) { mesh.renderOrder = 901; mesh.visible = false; }
+  const mesh = new THREE.Mesh(geo, PANO ? new THREE.MeshBasicMaterial({ map: ckTex, color: 0xe4e4e4, transparent: true, premultipliedAlpha: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }) : printMat(ckTex));
+  if (PANO) { mesh.renderOrder = 8; mesh.visible = false; }
   const B4 = new THREE.Matrix4().makeBasis(R, U, N); mesh.matrixAutoUpdate = false; mesh.matrix.copy(B4).setPosition(C); mesh.userData.side = s; boat.add(mesh);
   return { s, mesh, C, R, U, N, w, h, a };
 });
@@ -628,30 +630,35 @@ const lgCanvas = document.createElement('canvas'); lgCanvas.width = 2048; lgCanv
 const lgTex = new THREE.CanvasTexture(lgCanvas); lgTex.colorSpace = THREE.SRGBColorSpace; lgTex.anisotropy = renderer.capabilities.getMaxAnisotropy(); lgTex.premultiplyAlpha = true;
 const lgMesh = new THREE.Mesh(new THREE.PlaneGeometry(CKG.cloison.w, CKG.cloison.h), printMat(lgTex));
 lgMesh.position.set(...CKG.cloison.c); lgMesh.rotation.y = Math.PI; boat.add(lgMesh); if (PANO) lgMesh.visible = false;   // les vrais logos sont dans la vue à 360°
-// ---------- la vue à 360° du vrai cockpit : six faces autour de l'œil, dessinées par-dessus la scène ; les portraits par-dessus ;
-// puis ce qui, dans le scan, passe devant les panneaux (bouts, poignées). Hors du scan (hublots, ouverture arrière) : la scène 3D.
-const pano = { group: new THREE.Group(), mats: [], ready: false, loading: null, a: 0 };
-pano.group.visible = false; pano.group.position.copy(ckEye); boat.add(pano.group);
-const PANO_HIDE = /^(boat_cap|boat_details|boat_stick)/;      // les pièces du modèle que le scan remplace (comme dans le live)
+// ---------- le vrai cockpit : le scan d'Ulysse en volume, à sa place dans le bateau, visible dès que le regard y entre (scan.js)
+const pano = { ready: false, loading: null, a: 0 }; let scan = null;
+// raccord entre le modèle et le scan : le toit du modèle se voit de dehors, le scan de dedans ; les parois blanches du modèle restent
+// derrière le scan et bouchent ses trous ; winchs et accastillage du modèle disparaissent dans le volume scanné
+function mergeScan() {
+  const inv = boat.matrixWorld, U = { bInv: { value: new THREE.Matrix4() } }, mine = m => { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; return c; };
+  const patch = (m, test) => { m.onBeforeCompile = sh => { sh.uniforms.bInv = U.bInv; sh.vertexShader = 'uniform mat4 bInv; varying vec3 vB, vBN;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 b4 = bInv * modelMatrix * vec4(transformed, 1.); vB = b4.xyz; vBN = mat3(bInv) * mat3(modelMatrix) * objectNormal;');
+    sh.fragmentShader = 'varying vec3 vB, vBN;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n { ${test} }`); }; m.customProgramCacheKey = () => test; m.needsUpdate = true; return m; };
+  scanU = U; const add = [];
+  gltf.scene.traverse(o => { if (!o.isMesh) return; const n = o.parent?.name + '/' + o.name, mn = o.material.name;
+    if (/boat_cap\//.test(n)) { const base = o.material, out = 'float s = dot(normalize(vBN), normalize(vB - vec3(0., 1.35, -5.6)));';
+      o.material = patch(mine(base), out + ' if (s < .05) discard;');
+      if (!/hublot|panneau/.test(mn)) { const k = new THREE.Mesh(o.geometry, patch(Object.assign(mine(base), { depthWrite: false }), out + ' if (s >= .05) discard;')); k.material.color.set(0xb9bcc2); k.material.map = null; k.matrixAutoUpdate = false; k.matrix.copy(o.matrix); k.renderOrder = 1; k.userData.fond = true; add.push([o.parent, k]); } }
+    else if (/^boat_details|boat_stick|imoca_bridge/.test(n) || /boat_details$|boat_stick/.test(o.name)) o.material = patch(mine(o.material), 'if (abs(vB.x) < 2.0 && vB.z > -7.3 && vB.z < -4.1 && vB.y > .2 && vB.y < 1.95) discard;');
+    else if (!/^boat\/|sail|cabin|cover|^RootNode\/mat$/.test(n) && !/^(mat|boom)/.test(o.name) && !/^sail/.test(mn)) o.material = patch(mine(o.material), 'if (abs(vB.x) < 1.9 && vB.z > -7.2 && vB.z < -4.2 && vB.y > .2 && vB.y < 1.9) discard;');
+    else if (/^cabin\//.test(n)) o.material = patch(mine(o.material), 'if (vB.z < -4.2) discard;');
+    else if (/^boat\//.test(n) && mn === 'blanc') { o.material = mine(o.material); o.material.depthWrite = false; o.renderOrder = 1; o.material.color.set(0xc4c8ce); }
+  });
+  add.forEach(([p, k]) => p.add(k));
+}
+let scanU = null; const _sph = new THREE.Sphere(new THREE.Vector3(), 2.6), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
 function loadPano() {
-  if (!PANO || pano.loading) return pano.loading; const tl = new THREE.TextureLoader(), jobs = [];
-  for (const [face, [rt, up, fw]] of Object.entries(PANO.faces)) for (const avant of [false, true]) {
-    if (avant && !PANO.avant[face]) continue;
-    const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat), F = new THREE.Vector3(...fw);
-    m.matrixAutoUpdate = false; m.matrix.makeBasis(new THREE.Vector3(...rt), new THREE.Vector3(...up), F.clone().negate()).setPosition(F.multiplyScalar(0.5));
-    m.renderOrder = avant ? 902 : 900; m.frustumCulled = false; pano.group.add(m); pano.mats.push(mat);
-    jobs.push(tl.loadAsync(`cockpit360/${isMobile() ? 'm/' : ''}${face}${avant ? '-avant' : ''}.webp`).then(t => { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; mat.map = t; mat.needsUpdate = true; }));
-  }
-  return pano.loading = Promise.all(jobs).then(() => { pano.ready = true; dirty = true; }).catch(e => console.warn('vue à 360° indisponible', e));
+  if (!PANO || pano.loading) return pano.loading;
+  return pano.loading = createScan({ renderer, parent: boat, url: `assets/cockpit${isMobile() || (navigator.hardwareConcurrency || 8) < 6 || CFG.scan_leger ? '-leger' : ''}.bin` }).then(S => {
+    scan = S; S.onsort = () => { dirty = true; }; pano.ready = true; dirty = true; ckPanels.forEach(P => P.mesh.visible = true);
+    mergeScan();
+  }).catch(e => console.warn('scan du cockpit indisponible', e));
 }
-let panoHidden = [];
-function setPano(a) {                       // a : opacité de la vue à 360° (0 = le modèle seul)
-  if (!PANO) return; pano.a = a; const on = a > 0.001;
-  pano.group.visible = on; pano.mats.forEach(m => m.opacity = a); $('ckCredit').hidden = a < 0.5; ckPanels.forEach(P => { P.mesh.visible = on; P.mesh.material.opacity = a; });
-  if (on && !panoHidden.length && a > 0.98) gltf.scene.traverse(o => { if (o.isMesh && o.visible && (PANO_HIDE.test(o.name) || PANO_HIDE.test(o.parent?.name || ''))) { o.visible = false; panoHidden.push(o); } });
-  if (a <= 0.98 && panoHidden.length) { panoHidden.forEach(o => o.visible = true); panoHidden = []; }
-}
+function setPano() {}
 // pixel de référence (X, Y) d'un portrait → point 3D sur sa paroi
 function ckPt(s, X, Y, out = new THREE.Vector3()) { const P = ckPanels[s]; if (!P) return out.copy(ckEye);
   return out.copy(P.C).addScaledVector(P.R, ((X - P.a[0]) / P.a[2] - 0.5) * P.w).addScaledVector(P.U, (0.5 - (Y - P.a[1]) / P.a[3]) * P.h).addScaledVector(P.N, 0.002); }
@@ -779,19 +786,22 @@ function ckPick(cx, cy) {
 }
 // caméra du cockpit : l'oeil reste au centre du cockpit ; on tourne la tête (cap, site) et on zoome (champ de vision)
 const BASE_FOV = camera.fov, CK_FOV_MIN = 2.5, CK_FOV_MAX = 80;
-const ck = { on: false, yaw: 0, pitch: 0, fov: 40, tyaw: 0, tpitch: 0, tfov: 40 };
+const ck = { eye: CK_HOME.clone(), on: false, yaw: 0, pitch: 0, fov: 40, tyaw: 0, tpitch: 0, tfov: 40 };
 function setFov(f) { if (Math.abs(camera.fov - f) > 1e-4) { camera.fov = f; camera.updateProjectionMatrix(); } }
 const ckDir = (yaw, pitch, out = new THREE.Vector3()) => out.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-function ckLook(P) { const d = P.clone().sub(ckEye); return { yaw: Math.atan2(d.x, d.z), pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)), dist: d.length() }; }
+function ckLook(P, E = ck.eye) { const d = P.clone().sub(E); return { yaw: Math.atan2(d.x, d.z), pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)), dist: d.length() }; }
 const ckReadVis = (c = 0) => ckCellH(c) * (isMobile() ? 42 : 60);      // hauteur de paroi visible pour lire un nom (m)
-function ckViewCell(c, vis = ckReadVis(c)) { const L = ckLook(ckCellCenter3(c)); return { yaw: L.yaw, pitch: L.pitch, fov: clamp(2 * THREE.MathUtils.radToDeg(Math.atan(vis / 2 / L.dist)), CK_FOV_MIN, CK_FOV_MAX) }; }
-function ckViewPanel(s) {                                      // tout le portrait dans l'écran
-  const P = ckPanels[s] || ckPanels[0], L = ckLook(P.C), a = stage.clientWidth / Math.max(1, stage.clientHeight);
-  const tv = P.h * 1.16 / 2 / L.dist, th = P.w * 1.1 / 2 / L.dist / a;
-  return { yaw: L.yaw, pitch: L.pitch, fov: clamp(2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(tv, th))), 20, CK_FOV_MAX) };
+const stageW = () => Math.max(200, stage.clientWidth - panPx), CK_TAN = Math.tan(THREE.MathUtils.degToRad(20));
+// devant un portrait : à distance d sur sa normale, un peu en retrait vers l'arrière pour ne pas heurter la colonne de winch
+const ckStand = (P, X, d) => X.clone().addScaledVector(P.N.clone().multiplyScalar(0.94).add(new THREE.Vector3(0, 0.04, -0.34)).normalize(), d);
+function ckViewCell(c, vis = ckReadVis(c)) { const X = ckCellCenter3(c), P = ckPanels[CKC[c][0]], eye = ckStand(P, X, clamp(vis / 2 / CK_TAN, 0.30, 0.9)), L = ckLook(X, eye); return { eye, yaw: L.yaw, pitch: L.pitch, fov: clamp(2 * THREE.MathUtils.radToDeg(Math.atan(vis / 2 / L.dist)), CK_FOV_MIN, CK_FOV_MAX) }; }
+function ckViewPanel(s) {                                      // tout le portrait dans l'écran, vu de près
+  const P = ckPanels[s] || ckPanels[0], a = stageW() / Math.max(1, stage.clientHeight), half = Math.max(P.h * 1.3 / 2, P.w * 1.2 / 2 / a), eye = ckStand(P, P.C, clamp(half / CK_TAN, 0.5, 0.95)), L = ckLook(P.C, eye);
+  return { eye, yaw: L.yaw, pitch: L.pitch, fov: clamp(2 * THREE.MathUtils.radToDeg(Math.atan(half / L.dist)), 20, CK_FOV_MAX) };
 }
-function ckTurn(v) { let d = v.yaw - ck.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); ck.tyaw = ck.yaw + d; ck.tpitch = v.pitch; ck.tfov = v.fov; dirty = true; }
-function ckSet(v) { ck.yaw = ck.tyaw = v.yaw; ck.pitch = ck.tpitch = v.pitch; ck.fov = ck.tfov = v.fov; }
+const ckViewAll = () => stageW() / stage.clientHeight > 0.9 ? { eye: CK_HOME.clone(), yaw: 0, pitch: -0.2, fov: 62 } : ckViewPanel(0);      // le cockpit entier, un portrait de chaque côté
+function ckTurn(v) { let d = v.yaw - ck.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); ck.tyaw = ck.yaw + d; ck.tpitch = v.pitch; ck.tfov = v.fov; if (v.eye) ck.eye.copy(v.eye); dirty = true; }
+function ckSet(v) { ck.yaw = ck.tyaw = v.yaw; ck.pitch = ck.tpitch = v.pitch; ck.fov = ck.tfov = v.fov; if (v.eye) { ck.eye.copy(v.eye); ckEye.copy(v.eye); } }
 const ckSide = () => Math.sin(ck.yaw) >= 0 ? 0 : 1;           // portrait regardé : bâbord (+x) ou tribord
 let camOverride = null;                                        // animation de caméra libre (entrée / sortie du cockpit)
 function mastPose(P, T, U, s0 = nav.ts, th = nav.tth, d = nav.td) {   // même calcul que placeCamera, sans toucher la caméra
@@ -823,19 +833,20 @@ function flyPath(pts, ms, my) {      // pts = [{p, t, u}] ; trajectoire Catmull-
 }
 function curPose() { const P = camera.position.clone(), D3 = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   return { p: P, t: P.clone().addScaledVector(D3, ck.on ? 1 : Math.max(1, nav.d)), u: camera.up.clone(), f: camera.fov }; }
-const ckArrive = v => [{ p: new THREE.Vector3(0, 6.5, -20), t: new THREE.Vector3(0, 2.4, -5), u: WUP.clone(), f: BASE_FOV }, { p: new THREE.Vector3(0, 1.9, -10.5), t: new THREE.Vector3(0, 1.5, -4.4), u: WUP.clone(), f: BASE_FOV },
-  { p: ckEye.clone(), t: ckEye.clone().add(ckDir(v.yaw, v.pitch)), u: WUP.clone(), f: v.fov }];
+const ckArrive = v => [{ p: new THREE.Vector3(0, 5.2, -19), t: new THREE.Vector3(0, 1.8, -5), u: WUP.clone(), f: BASE_FOV }, { p: new THREE.Vector3(-0.1, 2.0, -10.2), t: new THREE.Vector3(0, 1.45, -4.6), u: WUP.clone(), f: 44 },
+  { p: CK_HOME.clone().add(new THREE.Vector3(0, 0.02, -0.75)), t: new THREE.Vector3(0, 1.4, -4.5).lerp((v.eye || CK_HOME).clone().add(ckDir(v.yaw, v.pitch)), 0.45), u: WUP.clone(), f: 56 },
+  { p: (v.eye || CK_HOME).clone(), t: (v.eye || CK_HOME).clone().add(ckDir(v.yaw, v.pitch)), u: WUP.clone(), f: v.fov }];
 async function enterCockpit(v = ckViewPanel(0), my = ++token, via = null, intro = false) {
   loadPano();
   stopAuto(); hideTip(); if (!intro) landingSpin = false; spotSlot = -1; $('spot').classList.remove('show');
-  if (ck.on && !camOverride) { ckTurn(v); await sleep(reduce ? 0 : 650); return my === token; }   // déjà dans le cockpit : on tourne la tête
+  if (ck.on && !camOverride) { ckTurn(v); await sleep(reduce ? 0 : 1300); return my === token; }   // déjà dans le cockpit : on tourne la tête
   let back = null;
   if (!via && !ck.on && !camOverride && Math.cos(nav.th) < 0 && nav.d < 6) {                        // près du mât à tribord : on ressort par l'arrière du foc
     back = [nav.s, nav.th, nav.d]; if (!await flyKeys(stbOut(0, nav.s, nav.th, nav.d), my)) return false; via = [STB_AFT]; }
   const A = curPose(), out = A.p.clone().add(new THREE.Vector3(A.p.x, 0, A.p.z - B.z).setY(0).normalize().multiplyScalar(3)).setY(Math.max(A.p.y, 4));
   const pts = via ? [A, ...via, ...ckArrive(v).slice(1)] : [A, { p: out, t: A.t.clone().lerp(new THREE.Vector3(0, 3, -4), .5), u: WUP.clone(), f: BASE_FOV }, ...ckArrive(v)];
   setCkMode(true); ckSet(v);
-  audioInit(); ambOn(); const fp = flyPath(pts, 4200, my);
+  audioInit(); ambOn(); const fp = flyPath(pts, 7000, my);
   if (back) { nav.s = nav.ts = back[0]; nav.th = nav.tth = back[1]; nav.d = nav.td = back[2]; }      // en ressortant, on retrouvera ce nom
   const ok = await fp; setTimeout(() => ambOff(), 1200); if (ok && !landingSpin) ckHint(); return ok;
 }
@@ -846,11 +857,11 @@ async function leaveCockpit(my = ++token) {
     if (!await leaveCockpitVia([STB_AFT], [s0, th + STB_SLOT[0][0], STB_SLOT[0][1]], 4200, my)) return false;
     return flyKeys(stbIn(0, s0, th, d), my); }
   const A = curPose(), P = new THREE.Vector3(), T = new THREE.Vector3(), U = new THREE.Vector3(); mastPose(P, T, U);
-  const pts = [A, { p: ckEye.clone().add(new THREE.Vector3(0, 0.15, -0.6)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: Math.min(70, Math.max(A.f, BASE_FOV)) },
+  const pts = [A, { p: CK_HOME.clone().add(new THREE.Vector3(0, 0.1, -0.7)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: Math.min(70, Math.max(A.f, BASE_FOV)) },
     { p: new THREE.Vector3(0, 1.9, -10.5), t: new THREE.Vector3(0, 1.6, -4), u: WUP.clone(), f: BASE_FOV }, { p: new THREE.Vector3(0, 6.5, -20), t: new THREE.Vector3(0, 3, -5), u: WUP.clone(), f: BASE_FOV }, { p: P, t: T, u: U, f: BASE_FOV }];
   setCkMode(false); const ok = await flyPath(pts, 3800, my); return ok;
 }
-const CK_AFT = () => [{ p: ckEye.clone().add(new THREE.Vector3(0, 0.15, -0.6)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: BASE_FOV },
+const CK_AFT = () => [{ p: CK_HOME.clone().add(new THREE.Vector3(0, 0.1, -0.7)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: BASE_FOV },
   { p: new THREE.Vector3(0, 1.9, -10.5), t: new THREE.Vector3(0, 1.6, -4), u: WUP.clone(), f: BASE_FOV }];
 const STB_AFT = { p: new THREE.Vector3(-5, 4.5, -12), t: new THREE.Vector3(-1, 3.5, -4), u: WUP.clone(), f: BASE_FOV };   // derrière le bateau, à tribord
 async function leaveCockpitVia(via, end, ms, my) {          // via : poses de passage après l'arrière du cockpit ; end = [s, th, d] sur le mât
@@ -891,7 +902,7 @@ function selectCk(c) { if (c < 0 || ckOwner[c] >= 0) return; DS.ck = c; ckSel = 
   if (!ck.on || camOverride) enterCockpit(v); else ckTurn(v);
   spotCk = c; $('spotTxt').textContent = 'Ta place · cockpit'; $('spot').classList.add('show', 'pick'); renderPlace(); }
 // à l'entrée du cockpit : le premier portrait en entier
-const ckEntry = () => { const v = ckViewPanel(0); if (PANO) v.fov = clamp(v.fov * 2.4, 40, 66); return v; };
+const ckEntry = ckViewAll;
 $('btnCk').onclick = async () => { if (ck.on) { spotCk = -1; await leaveCockpit(); } else { spotSlot = -1; enterCockpit(ckEntry()); } };
 
 function pickAt(cx, cy) {
@@ -926,9 +937,9 @@ function frame(now) {
     const k = 1 - Math.exp(-dt * 12), kd = 1 - Math.exp(-dt * 6);
     nav.s += (nav.ts - nav.s) * k; nav.th += (nav.tth - nav.th) * k; nav.d *= Math.pow(nav.td / nav.d, kd);
   }
-  if (PANO) { const want = ck.on && pano.ready && camera.position.distanceTo(ckEye) < 0.06 ? 1 : 0; if (Math.abs(want - pano.a) > 0.001) { setPano(want ? Math.min(1, pano.a + dt * 2.2) : Math.max(0, pano.a - dt * 4)); dirty = true; } }
-  if (ck.on && !nav.auto) { const k2 = 1 - Math.exp(-dt * 10); ck.tpitch = clamp(ck.tpitch, -1.3, 1.3); ck.tfov = clamp(ck.tfov, CK_FOV_MIN, CK_FOV_MAX);
-    const dy = ck.tyaw - ck.yaw, dp = ck.tpitch - ck.pitch, df = Math.log(ck.tfov / ck.fov); ck.yaw += dy * k2; ck.pitch += dp * k2; ck.fov *= Math.exp(df * k2);
+  { const dc = camera.position.distanceTo(CK_HOME); pano.a = scan && dc < 1.6 ? 1 : 0; $('ckCredit').hidden = !(scan && dc < 3.2); }
+  if (ck.on && !nav.auto) { const k2 = 1 - Math.exp(-dt * 4.2); ck.tpitch = clamp(ck.tpitch, -1.3, 1.3); ck.tfov = clamp(ck.tfov, CK_FOV_MIN, CK_FOV_MAX);
+    const dy = ck.tyaw - ck.yaw, dp = ck.tpitch - ck.pitch, df = Math.log(ck.tfov / ck.fov); ck.yaw += dy * k2; ck.pitch += dp * k2; ck.fov *= Math.exp(df * k2); if (ckEye.distanceToSquared(ck.eye) > 1e-8) { ckEye.lerp(ck.eye, k2); dirty = true; }
     if (Math.abs(dy) + Math.abs(dp) + Math.abs(df) > 1e-4) dirty = true; }
   const moving = Math.abs(nav.ts - nav.s) > 1e-4 || Math.abs(nav.tth - nav.th) > 1e-4 || Math.abs(nav.td / nav.d - 1) > 1e-4 || nav.auto;
   const t = (now - clock0) / 1000;
@@ -1868,7 +1879,7 @@ const loadImg = src => { if (!src) return Promise.resolve(null); if (!imgCache.h
 const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
 
 // rendu hors écran : la scène 3D est calculée à la taille voulue, puis l'écran reprend sa taille
-function recSize(w, h) {
+function recSize(w, h) { camera.clearViewOffset();
   const pr = renderer.getPixelRatio(), sz = renderer.getSize(new THREE.Vector2()), asp = camera.aspect;
   REC.on = true; renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   return () => { renderer.setPixelRatio(pr); renderer.setSize(sz.x, sz.y, false); camera.aspect = asp; camera.updateProjectionMatrix(); REC.on = false; resize(); dirty = true; };
@@ -1883,8 +1894,8 @@ function nameRect(o, w, h) {               // rectangle du nom dans une image w 
 const tanFov = () => 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 const nameD = (o, rowFrac) => clamp(PITCH / (rowFrac * tanFov()), D_MIN, 3);
 const ckNameView = (o, rowFrac) => ckViewCell(o.ck, ckCellH(o.ck) / rowFrac);
-function saveCam() { return { s: nav.s, th: nav.th, d: nav.d, ts: nav.ts, tth: nav.tth, td: nav.td, cy: nav.cy, el: nav.el, ck: ck.on, cv: { ...ck }, ov: camOverride, sp: spotSlot, spw: spotWhole, spc: spotCk }; }
-function loadCam(v) { nav.s = v.s; nav.th = v.th; nav.d = v.d; nav.ts = v.ts; nav.tth = v.tth; nav.td = v.td; nav.cy = v.cy; nav.el = v.el; Object.assign(ck, v.cv); ck.on = v.ck;
+function saveCam() { return { s: nav.s, th: nav.th, d: nav.d, ts: nav.ts, tth: nav.tth, td: nav.td, cy: nav.cy, el: nav.el, ck: ck.on, cv: { ...ck, eye: ck.eye.clone() }, pe: ckEye.clone(), ov: camOverride, sp: spotSlot, spw: spotWhole, spc: spotCk }; }
+function loadCam(v) { nav.s = v.s; nav.th = v.th; nav.d = v.d; nav.ts = v.ts; nav.tth = v.tth; nav.td = v.td; nav.cy = v.cy; nav.el = v.el; Object.assign(ck, v.cv); ckEye.copy(v.pe); ck.on = v.ck;
   camOverride = v.ov; spotSlot = v.sp; spotWhole = v.spw; spotCk = v.spc; dirty = true; }
 function aimAt(o, rowFrac) {               // caméra posée face au nom
   camOverride = null; nav.cy = nav.el = undefined;
@@ -2607,7 +2618,7 @@ function leaveLanding(to) { landingSpin = false; nav.cy = nav.el = undefined; st
   const tk = token; if (to) to(); if (ck.on && token === tk) { nav.s = nav.ts; nav.th = nav.tth; nav.d = nav.td; leaveCockpit(); } }
 // intro : plan large sur le bateau qui navigue, puis un cycle : un nom à bâbord, un nom du portrait bâbord du cockpit,
 // un nom à tribord (en passant par l'arrière du foc), un nom du portrait tribord ; et on recommence avec d'autres noms
-async function introLoop() {
+async function introLoop(go = -1) {
   const my = ++token, WIDE = isMobile() ? 46 : 44, TAU = Math.PI * 2;
   const pick = a => a[Math.floor(Math.random() * a.length)];
   const mastPool = [0, 1].map(f => D.filter(o => o.perso < 0 && !o.local && o.slot >= 0 && !isCk(o) && dec(o.slot).f === f));
@@ -2616,14 +2627,20 @@ async function introLoop() {
   const near = (th, ref) => th + TAU * Math.round((ref - th) / TAU);      // même angle, au tour le plus proche de ref
   const label = o => `${o.p} ${o.n}${o.v >= 0 ? ' · ' + VILLES[o.v] : ''}`;
   const hold = async () => { await sleep(3400); $('spot').classList.remove('show'); spotSlot = -1; spotCk = -1; dirty = true; return live(); };
-  loadPano();
+  loadPano(); const chap = k => document.querySelectorAll('#chap button').forEach((b, i) => b.setAttribute('aria-pressed', i === k)); chap(Math.max(0, go));
   nav.cy = 12; nav.el = -0.15;                        // plan large : on vise la coque et les voiles, horizon dans le cadre
-  nav.auto = false; nav.s = nav.ts = 12; nav.th = nav.tth = 0.95; nav.d = nav.td = WIDE * 1.25; dirty = true;
+  if (go < 0) { nav.auto = false; nav.s = nav.ts = 12; nav.th = nav.tth = 0.95; nav.d = nav.td = WIDE * 1.25; dirty = true; }
   // ouverture : au ras de l'eau le long de la coque, on double l'étrave, puis le bateau entier se découvre
-  nav.th = nav.tth = 1.35; nav.d = nav.td = WIDE; const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  if (!reduce && !await flyPath([{ p: V(10.5, 2.6, -13), t: V(0, 3.6, 1), u: WUP.clone(), f: 44 }, { p: V(11, 2.3, 3), t: V(0, 3.8, 5), u: WUP.clone(), f: 44 }, { p: V(10, 3.4, 22), t: V(0, 7, 3), u: WUP.clone(), f: 42 }, navPose(12, 1.35, WIDE)], 10500, my) || !live()) return;
+  if (go < 0) { nav.th = nav.tth = 1.35; nav.d = nav.td = WIDE; } const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  if (go < 0 && !reduce && !await flyPath([{ p: V(10.5, 2.6, -13), t: V(0, 3.6, 1), u: WUP.clone(), f: 44 }, { p: V(11, 2.3, 3), t: V(0, 3.8, 5), u: WUP.clone(), f: 44 }, { p: V(10, 3.4, 22), t: V(0, 7, 3), u: WUP.clone(), f: 42 }, navPose(12, 1.35, WIDE)], 10500, my) || !live()) return;
+  if (go === 0) {                                     // « Le bateau » : tour au large, puis le cycle reprend
+    if (ck.on) { if (!await leaveCockpitVia([{ p: V(6, 5, -18), t: V(0, 4, -3), u: WUP.clone(), f: BASE_FOV }], [12, 0.2, WIDE], 5200, my) || !live()) return; }
+    else if (Math.cos(nav.th) < 0 && nav.d < 6) { if (!await flyKeys([...stbOut(0, nav.s, nav.th, nav.d), [7.5, 12, near(4.4, nav.th), WIDE]], my) || !live()) return; }
+    else if (!await flyKeys([[0, nav.s, nav.th, nav.d], [4.5, 12, near(0.5, nav.th), WIDE]], my) || !live()) return;
+    if (!await flyKeys([[0, nav.s, nav.th, nav.d], [9, 12, nav.th + 0.9, WIDE * 0.9]], my) || !live()) return;
+  }
   async function mastName(f) {                        // un nom sur le mât, face f
-    const pool = mastPool[f]; if (!pool.length) return true;
+    chap(1); const pool = mastPool[f]; if (!pool.length) return true;
     const o = pick(pool), { row } = dec(o.slot), sT = rowS(row), dT = closeD() * 1.1, thF = f === 0 ? 0 : Math.PI;
     if (ck.on) {                                      // on sort du cockpit par l'arrière du bateau
       if (f === 1) { if (!await leaveCockpitVia([STB_AFT], [sT, thF + STB_SLOT[0][0], STB_SLOT[0][1]], 4200, my) || !live()) return false;
@@ -2643,7 +2660,7 @@ async function introLoop() {
     return hold();
   }
   async function ckName(k) {                          // le portrait k du cockpit (0 = bâbord, 1 = tribord), puis un nom dessus
-    const v = ckViewPanel(k); if (PANO) v.fov = clamp(v.fov * 1.25, 30, 66);
+    chap(2); const v = ckViewPanel(k);
     if (Math.cos(nav.th) < 0 && nav.d < 6) {          // depuis un nom de tribord : on ressort par l'arrière du foc
       if (!await flyKeys(stbOut(0, nav.s, nav.th, nav.d), my) || !live()) return false;
       if (!await enterCockpit(v, my, [STB_AFT], true) || !live()) return false;
@@ -2655,17 +2672,19 @@ async function introLoop() {
     spotCk = c; $('spotTxt').textContent = label(o); $('spot').classList.add('show'); dirty = true;
     return hold();
   }
+  if (go === 2 && (!await ckName(0) || !await mastName(1) || !await ckName(1))) return;
   while (live()) {
     if (!await mastName(0) || !await ckName(0) || !await mastName(1) || !await ckName(1)) return;
   }
 }
+document.querySelectorAll('#chap button').forEach((b, i) => b.onclick = () => { token++; stopAuto(); camOverride = null; landingSpin = true; spotSlot = spotCk = -1; $('spot').classList.remove('show'); setTimeout(() => introLoop(i), 30); });
 $('lDon').onclick = () => leaveLanding(startDon);
 $('lExplore').onclick = () => leaveLanding(() => { nav.ts = 6; });
 $('lFind').onclick = () => leaveLanding(() => setTimeout(() => $('prenom').focus(), 50));
 $('lTiers').onclick = () => openTiers();
 $('lShare').onclick = () => openShare('site');
 document.querySelector('.tag').addEventListener('click', () => { if (app.dataset.view !== 'don') showLanding(); });
-$('gl').addEventListener('pointerdown', () => { if (landingSpin) { landingSpin = false; stopAuto(); token++; } });
+$('gl').addEventListener('pointerdown', () => { if (landingSpin && app.dataset.view === 'landing') document.querySelectorAll('#chap button').forEach(b => b.setAttribute('aria-pressed', false)); if (landingSpin) { landingSpin = false; stopAuto(); token++; } });
 
 renderStats(); drawCk();
 function fromHash() {
@@ -2679,4 +2698,4 @@ addEventListener('hashchange', fromHash);
 requestAnimationFrame(frame);
 setTimeout(() => $('loading').classList.add('done'), 150);
 if (!location.hash) showLanding(); else fromHash();
-window.__dbg = {}; window.__mat = { LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
+window.__dbg = {}; window.__mat = { get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };

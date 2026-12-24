@@ -155,3 +155,13 @@ puis ouvrir http://localhost:8000.
 - **Bateau** : gîte, tangage et pilonnement suivent les vagues ; voiles mates et translucides, coque vernie. De loin, la caméra garde l'horizon droit ; de près, elle suit le mât.
 - **Fluidité** : si l'appareil ne suit pas, la définition, puis le reflet, puis les ombres sont allégés automatiquement.
 - **Réglages** (`data/config.json`, facultatifs) : `gite_deg` (9), `vitesse_ms` (8.2), `mer_amplitude` (1), `exposition` (1), `ciel_rotation` (0).
+
+## Version 3 : un seul espace, du large jusqu'au nom (24 décembre)
+
+- **Principe** : plus de coupure entre le bateau et le cockpit. Le scan d'Ulysse Nizet est affiché en volume, à sa place dans le modèle ; on voit les portraits de noms par l'ouverture arrière, puis la caméra entre et s'approche. La vue à 360° (images `cockpit360/*.webp`) n'est plus utilisée ; seul `cockpit360.json` sert encore (position des deux panneaux).
+- **`scan.js`** : affichage des taches gaussiennes (WebGL 2, tri dans un fil séparé) ; écrit aussi leur profondeur, pour que les noms passent derrière les cordages.
+- **`assets/cockpit.bin`** (1,17 million de points, 15 Mo, ordinateur) et **`assets/cockpit-leger.bin`** (510 000 points, 7 Mo, téléphone et petites machines). `data/config.json` → `"scan_leger": true` impose la version légère partout.
+- **Fabrication** : `outils-scan/` (`lire_scan.py`, puis `prep_scan.py`) à partir de `App-Live-Refonte/assets/models/scan-casquette*.bin` : peinture des deux panneaux effacée, points parasites hors du toit et devant les portraits retirés.
+- **Raccord** (`mergeScan` dans `app.js`) : le toit du modèle se voit de dehors, le scan de dedans ; les parois blanches du modèle bouchent les trous du scan.
+- **Accueil** : la 3D en plein écran, le texte dans un volet ; trois étapes à toucher : Le bateau, Le mât, Le cockpit.
+- **Crédit obligatoire** (CC BY 4.0) : affiché dès que la caméra est près du cockpit.

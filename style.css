@@ -686,3 +686,23 @@ a.dn:hover { color: var(--ciel); }
 
 /* v2 : la mention du scan ne passe plus sous l’étiquette « Cockpit » */
 .app:not([data-view="landing"]) .ckcredit { top: 84px; }
+
+/* ===================================================================== version 3 : la 3D en plein écran, le texte dans un volet */
+.chap { position: absolute; left: 16px; bottom: 16px; z-index: 3; display: none; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(7,22,41,.62); }
+.app[data-view="landing"] .chap { display: flex; }
+.chap button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: none; color: #fff; cursor: pointer; font: 800 17px/1 var(--display); letter-spacing: .04em; }
+.chap button:hover { background: rgba(255,255,255,.12); }
+.chap button[aria-pressed="true"] { background: #fff; color: var(--abysse); }
+@media (min-width: 861px) {
+  .app { --pw: clamp(380px, 34vw, 500px); display: block; padding: 0; position: relative; overflow: hidden; }
+  .stage { position: absolute; inset: 0; height: 100%; max-height: none; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+  .panel { position: absolute; right: 24px; top: 24px; bottom: 24px; width: var(--pw); max-height: none; height: auto; padding: 26px 24px; border-radius: 22px; background: rgba(7,22,41,.88); overflow-y: auto; overscroll-behavior: contain; z-index: 4; box-shadow: 0 24px 70px rgba(4,12,24,.45); }
+  .sound { right: calc(var(--pw) + 40px); top: 24px; }
+  .alti { right: calc(var(--pw) + 40px); top: 92px; bottom: 92px; }
+  .tag { top: 28px; left: 28px; font-size: 18px; } .face { left: 28px; top: 60px; }
+  .ctrls, .chap { left: 28px; bottom: 28px; } .hint { left: calc((100% - var(--pw) - 24px) / 2); bottom: 134px; }
+  .pickbar { left: 28px; right: auto; top: 64px; width: 330px; }
+  .ckcredit { left: 28px; right: auto; max-width: 420px; bottom: 88px; top: auto !important; font-size: 12px; }
+  .v-landing .intro > .lphoto { width: 132px; min-height: 164px; } .lh1 { font-size: clamp(40px, 3.6vw, 60px); }
+}
+@media (max-width: 860px) { .app[data-view="landing"] .panel { max-height: 58%; } .hint { bottom: 112px; } .chap { bottom: 12px; left: 50%; transform: translateX(-50%); } .chap button { padding: 0 12px; font-size: 15px; white-space: nowrap; } }
