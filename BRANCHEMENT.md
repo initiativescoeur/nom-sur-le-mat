@@ -155,3 +155,12 @@ puis ouvrir http://localhost:8000.
 - **Bateau** : gîte, tangage et pilonnement suivent les vagues ; voiles mates et translucides, coque vernie. De loin, la caméra garde l'horizon droit ; de près, elle suit le mât.
 - **Fluidité** : si l'appareil ne suit pas, la définition, puis le reflet, puis les ombres sont allégés automatiquement.
 - **Réglages** (`data/config.json`, facultatifs) : `gite_deg` (9), `vitesse_ms` (8.2), `mer_amplitude` (1), `exposition` (1), `ciel_rotation` (0).
+
+## Démarrage rapide (24 décembre, après-midi)
+
+- **Ordre** : ciel, mer, modèle et données partent en même temps (`DEPART` dans `app.js`) ; cockpit, portraits et sons attendent que le bateau navigue. `console` → « chargement (ms) » donne le temps de chaque étape.
+- **Image d'attente** : `assets/attente-*.webp`, première vue du film, affichée tout de suite. À refaire si la décoration ou l'ouverture change (`outils-scan/affiche.py`).
+- **Modèle** : `assets/imoca.glb` est allégé par `outils-scan/alleger_glb.py` (4,5 → 2,5 Mo) ; `imoca-glb.js` en est la copie en texte, à régénérer avec lui.
+- **Ciel** : `ciel-base.jpg` + `ciel-gain.jpg`, recomposés par la carte graphique.
+- **Rideau** (`preparer`) : il ne se lève que lorsque tout est prêt ; un clic fait trop tôt est gardé puis rejoué.
+- `<html data-bin="js">` : pour un hébergeur qui refuse les `.glb` et `.bin`.
