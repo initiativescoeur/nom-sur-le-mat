@@ -2,8 +2,8 @@
    Mât 3D interactif (modèle réel du bateau), plan des places, parcours de don, base de la générosité. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createSea, swellAt, SEA_Y } from './mer.js?v=d5c71487';
-import { createScan } from './scan.js?v=d5c71487';
+import { createSea, swellAt, SEA_Y } from './mer.js?v=e713473a';
+import { createScan } from './scan.js?v=e713473a';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), stage = $('stage'), canvas = $('gl');
@@ -30,7 +30,7 @@ const avance = (() => { const P = {}, bar = $('loadBar'); return (k, f, w) => { 
 const DEB = Object.create(null), jalon = k => { DEB[k] = Math.round(performance.now()); };
 const enTexte = document.documentElement.dataset.bin === 'js';          // hébergeur qui refuse les fichiers binaires : copies encodées en texte
 const b64buf = b => { const t = atob(b), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u.buffer; };
-const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js?v=d5c71487')).default); };
+const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js?v=e713473a')).default); };
 const lireImg = u => new Promise((ok, non) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => ok(i)); i.onerror = () => non(new Error(u)); i.src = u; });
 const DEPART = { ciel: Promise.all([lireImg('assets/ciel-base.jpg'), lireImg('assets/ciel-gain.jpg')]).catch(() => null), wn: lireImg('assets/waternormals.png'), ecume: lireImg('assets/ecume.webp'),
   bateau: lireGLB().then(b => { avance('bateau', 0.7); return new GLTFLoader().parseAsync(b, ''); }), pano: getJSON('cockpit360/cockpit360.json').catch(() => null) };
@@ -1008,11 +1008,11 @@ function pickAt(cx, cy) {
 /* =====================================================================  boucle de rendu */
 const sunView = () => { camera.updateMatrixWorld(); SAILU.sunV.value.copy(sunDir).transformDirection(camera.matrixWorldInverse); };
 // fluidité : si l'appareil n'arrive pas à suivre, on allège par étapes (définition, reflet du bateau, ombres) ; jamais pendant un enregistrement
-const LQ = { step: 0, n: 0, sum: 0, prev: 0, max: Math.min(devicePixelRatio || 1, isMobile() ? 1.75 : 2) };
+const LQ = { step: 0, d: [], prev: 0, max: Math.min(devicePixelRatio || 1, isMobile() ? 1.75 : 2) };
 renderer.setPixelRatio(LQ.max);
 function adapt(now) {
-  const d = now - LQ.prev; LQ.prev = now; if (REC.on || document.hidden || d > 400 || now - clock0 < 2500) return;
-  LQ.sum += d; if (++LQ.n < 45) return; const avg = LQ.sum / LQ.n; LQ.n = LQ.sum = 0;
+  const d = now - LQ.prev; LQ.prev = now; if (REC.on || document.hidden || d > 400 || now - clock0 < 4000) return;
+  LQ.d.push(d); if (LQ.d.length < 60) return; const avg = LQ.d.sort((x, y) => x - y)[30]; LQ.d = [];      // durée médiane : quelques à-coups de chargement ne comptent pas
   if (avg < 30 || LQ.step >= 4) return; LQ.step++;
   if (LQ.step === 1) renderer.setPixelRatio(Math.min(LQ.max, 1.25)); else if (LQ.step === 2) sea.quality.reflect = false; else if (LQ.step === 3) renderer.setPixelRatio(1); else { renderer.shadowMap.autoUpdate = false; }
   resize();
