@@ -184,7 +184,7 @@ const sunDir = (() => {
 })();
 const SKY_GLSL = `uniform sampler2D sky; uniform float skyYaw, skyGain;
   vec3 skyAt(vec3 d){ float c = cos(-skyYaw), s = sin(-skyYaw); d = vec3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
-    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1., 1.)) * 0.31830988 + 0.5); vec3 k = texture2D(sky, uv).rgb * skyGain; float y = max(d.y, 0.);
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1., 1.)) * 0.31830988 + 0.5); vec3 k = clamp(texture2D(sky, uv).rgb * skyGain, 0., 60.); float y = max(d.y, 0.);
     k *= mix(vec3(1.), vec3(.93, 1.02, 1.12), (1. - smoothstep(.2, .9, k.r)));                       // bleus un peu plus francs
     return mix(k, vec3(.60, .74, .88), exp(-y * 9.) * .62); }`;
 const skyU = () => ({ sky: { value: skyHDR }, skyYaw: { value: SKY_YAW }, skyGain: { value: skyLDR ? 1.0 : 1.12 } });
@@ -2695,7 +2695,36 @@ function fromHash() {
   const o = bySlug.get(h); if (o) { $('prenom').value = o.p; $('nom').value = o.n; current = o; travel(o); }
 }
 addEventListener('hashchange', fromHash);
+// contrôle au démarrage : on photographie le bateau seul en petit ; s'il sort noir (pilote graphique capricieux), on change d'éclairage jusqu'à une image correcte
+const RENDU = { etape: 0, mesures: [] };
+function mesureRendu() {
+  const S = 48, rt = new THREE.WebGLRenderTarget(S, S), cam = new THREE.PerspectiveCamera(40, 1, 0.05, 200), px = new Uint8Array(S * S * 4), vis = [], out = [];
+  scene.traverse(o => { if (o === dome || o === sea.mesh || o === sea.spray) { vis.push([o, o.visible]); o.visible = false; } });
+  const bg = scene.background; scene.background = null; setRig(0); rig.updateMatrixWorld(true);
+  for (const [P, T] of [[[30, 6, 4], [0, 9, 0]], [[1.7, 9, -0.9], [0.05, 9, -0.95]]]) {
+    cam.position.set(...P).applyMatrix4(boat.matrixWorld); cam.lookAt(new THREE.Vector3(...T).applyMatrix4(boat.matrixWorld)); cam.updateMatrixWorld(true);
+    renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam); renderer.readRenderTargetPixels(rt, 0, 0, S, S, px);
+    const m = []; for (let i = 0; i < px.length; i += 4) m.push(Math.max(px[i], px[i + 1], px[i + 2])); m.sort((a, b) => b - a); out.push(m[Math.floor(m.length * 0.06)]);
+  }
+  renderer.setRenderTarget(null); rt.dispose(); scene.background = bg; vis.forEach(([o, v]) => o.visible = v); RENDU.mesures.push(out.join('/')); return Math.min(...out);
+}
+function simplifier(garderEnv) {                       // matières simples, sans ambiance calculée : le rendu le plus sûr
+  const cache = new Map(); scene.traverse(o => { if (!o.isMesh || !o.material || !o.material.isMeshStandardMaterial) return; const m = o.material; let n = cache.get(m);
+    if (!n) { n = new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, vertexColors: m.vertexColors, polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits, depthWrite: m.depthWrite }); n.name = m.name; cache.set(m, n); }
+    o.material = n; if (o.userData.tile) o.userData.tile.mat = n; });
+}
+function controleRendu() {
+  try {
+    const f = +(new URLSearchParams(location.search).get('rendu') || 0), hemi = new THREE.HemisphereLight(0xe6f0ff, 0x4d7388, 2.0);
+    const etapes = [() => { renderer.shadowMap.enabled = false; sun.castShadow = false; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); }); }, () => { scene.environment = null; scene.add(hemi); }, () => simplifier()];
+    while (RENDU.etape < 3 && (RENDU.etape < f || mesureRendu() < 45)) etapes[RENDU.etape++]();
+    if (RENDU.etape) mesureRendu();
+  } catch (e) { RENDU.mesures.push(String(e)); }
+  app.dataset.rendu = RENDU.etape; console.info('rendu', RENDU.etape, RENDU.mesures.join(' '));
+}
+controleRendu();
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); let n = 9; try { n = +(sessionStorage.getItem('ic-gl') || 0); sessionStorage.setItem('ic-gl', n + 1); } catch (x) {} if (n < 2) location.reload(); });
 requestAnimationFrame(frame);
 setTimeout(() => $('loading').classList.add('done'), 150);
 if (!location.hash) showLanding(); else fromHash();
-window.__dbg = {}; window.__mat = { get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
+window.__dbg = {}; window.__mat = { RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
