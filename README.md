@@ -164,3 +164,4 @@ puis ouvrir http://localhost:8000.
 - **Ciel** : `ciel-base.jpg` + `ciel-gain.jpg`, recomposés par la carte graphique.
 - **Rideau** (`preparer`) : il ne se lève que lorsque tout est prêt ; un clic fait trop tôt est gardé puis rejoué.
 - `<html data-bin="js">` : pour un hébergeur qui refuse les `.glb` et `.bin`.
+- **Avant chaque mise en ligne** : `python3 outils-scan/numeroter.py` (numérote `app.js`, `style.css`… pour éviter le mélange avec d'anciens fichiers gardés par le navigateur).

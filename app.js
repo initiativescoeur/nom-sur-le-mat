@@ -2,7 +2,7 @@
    Mât 3D interactif (modèle réel du bateau), plan des places, parcours de don, base de la générosité. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createSea, swellAt, SEA_Y } from './mer.js';
+import { createSea, swellAt, SEA_Y } from './mer.js?v=f2d18dc4';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), stage = $('stage'), canvas = $('gl');
@@ -29,7 +29,7 @@ const avance = (() => { const P = {}, bar = $('loadBar'); return (k, f, w) => { 
 const DEB = Object.create(null), jalon = k => { DEB[k] = Math.round(performance.now()); };
 const enTexte = document.documentElement.dataset.bin === 'js';          // hébergeur qui refuse les fichiers binaires : copies encodées en texte
 const b64buf = b => { const t = atob(b), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u.buffer; };
-const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js')).default); };
+const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js?v=f2d18dc4')).default); };
 const lireImg = u => new Promise((ok, non) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => ok(i)); i.onerror = () => non(new Error(u)); i.src = u; });
 const DEPART = { ciel: Promise.all([lireImg('assets/ciel-base.jpg'), lireImg('assets/ciel-gain.jpg')]).catch(() => null), wn: lireImg('assets/waternormals.png'), ecume: lireImg('assets/ecume.webp'),
   bateau: lireGLB().then(b => { avance('bateau', 0.7); return new GLTFLoader().parseAsync(b, ''); }), pano: getJSON('cockpit360/cockpit360.json').catch(() => null) };
