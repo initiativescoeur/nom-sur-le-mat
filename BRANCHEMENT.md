@@ -165,3 +165,10 @@ puis ouvrir http://localhost:8000.
 - **Raccord** (`mergeScan` dans `app.js`) : le toit du modèle se voit de dehors, le scan de dedans ; les parois blanches du modèle bouchent les trous du scan.
 - **Accueil** : la 3D en plein écran, le texte dans un volet ; trois étapes à toucher : Le bateau, Le mât, Le cockpit.
 - **Crédit obligatoire** (CC BY 4.0) : affiché dès que la caméra est près du cockpit.
+
+## Nom en direct, cabine, heure (24 décembre)
+
+- **Nom en direct** (`LIVE`, `liveStep`, `liveType` dans `app.js`) : à l'étape « Ce qui sera écrit », la caméra va à la place choisie et chaque lettre s'écrit sur le mât ou dans le portrait ; au récapitulatif, elle recule et le nom prend sa couleur dans le visage.
+- **Cabine** : scan « Scan intérieur v3 » d'Ulysse Nizet (CC BY 4.0, https://superspl.at/scene/279a309d), `assets/cabine.bin` (15 Mo) et `assets/cabine-leger.bin` (8 Mo), chargés seulement quand on y va. Fabrication : `outils-scan/prep_cab.py` puis `prep_scan.py`. Points de vue : `CAB_PTS`. Vue du cockpit, la cabine n'apparaît que par la porte.
+- **Heure** (`HEURES`, `setHeure`) : jour, couchant ou nuit selon la hauteur du soleil à Lorient au moment de la visite ; bouton pour changer. `data/config.json` → `"heure": "jour"` pour imposer une lumière, ou `?heure=nuit` dans l'adresse. Les visuels à partager sont toujours faits de jour.
+- **Contrôle du rendu** (`controleRendu`) : au démarrage, le bateau est photographié en petit ; s'il est noir, l'éclairage est simplifié par étapes (`?rendu=3` force le plus simple).

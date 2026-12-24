@@ -45,6 +45,7 @@ const VILLES = DON.villes, DEPS = DON.deps;
 const owner = new Int32Array(NS).fill(-1);
 const CK = Object.assign({ w: 1.9, h: 0.84, cx: 0, cy: 1.36, z: -4.37, head: 0.085, lh: 19, cw: 122, cells: [], portraits: [] }, MAT.cockpit || {}); CK.n = CK.cells.length;
 const ckOwner = new Int32Array(CK.n).fill(-1);
+const LIVE = { on: false, p: '', n: '', sl: -1 };       // le nom que le donateur est en train de taper, écrit à sa vraie place
 const isCk = o => !!o && o.ck >= 0;
 const ckLabel = c => `Cockpit · portrait de ${ckKid(c)} · place ${ckNum(c)}`;
 const D = DON.rows.map((r, i) => { const o = { i }; DON.cols.forEach((c, k) => o[c] = r[k]); return o; });
@@ -182,12 +183,21 @@ const sunDir = (() => {
   const u = (bx + 0.5) / W, v = 1 - (by + 0.5) / H, phi = (u - 0.5) * 2 * Math.PI, th = (v - 0.5) * Math.PI;   // inverse d'equirectUv (image retournée)
   return rotY(new THREE.Vector3(Math.cos(th) * Math.cos(phi), Math.sin(th), Math.cos(th) * Math.sin(phi)), SKY_YAW).normalize();
 })();
-const SKY_GLSL = `uniform sampler2D sky; uniform float skyYaw, skyGain;
+// l'heure : jour (0,0), couchant (1,0), nuit (0,1). Le ciel photographié donne les nuages ; le couchant et la nuit sont calculés
+let heure = 'jour';
+const TODU = { tod: { value: new THREE.Vector2(0, 0) }, tdir: { value: sunDir } }, SUN_DAY = sunDir.clone();
+const SKY_GLSL = `uniform sampler2D sky; uniform float skyYaw, skyGain; uniform vec2 tod; uniform vec3 tdir;
+  float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  vec3 todSky(vec3 k, vec3 d){ float y = max(d.y, 0.), cl = clamp((k.r / max(k.b, .01) - .52) * 2.1, 0., 1.) * smoothstep(0., .06, y), m = max(dot(d, tdir), 0.);
+    vec3 du = mix(vec3(1.05, .46, .17), mix(vec3(.62, .36, .40), vec3(.10, .17, .36), smoothstep(.12, .7, y)), smoothstep(0., .20, y)); du += vec3(1., .42, .12) * (pow(m, 6.) * .35 + pow(m, 60.) * .9); du = mix(du, vec3(.95, .44, .34) * (.45 + .75 * pow(m, 2.)), cl * .72); du += vec3(12., 6., 2.4) * smoothstep(.99955, .99985, m);
+    vec3 ni = mix(vec3(.030, .050, .090), vec3(.0045, .009, .024), smoothstep(0., .5, y)); vec2 g = vec2(atan(d.z, d.x) * 60., asin(clamp(d.y, -1., 1.)) * 60.), c = floor(g); float r = h21(c), s = step(.972, r) * smoothstep(.12, .0, length(fract(g) - .5 - (vec2(h21(c + 7.), h21(c + 3.)) - .5) * .6));
+    ni += vec3(.75, .85, 1.) * s * (.25 + r * .0 + .9 * h21(c + 11.)) * (1. - cl) * smoothstep(.02, .2, y); ni = mix(ni, vec3(.040, .055, .085) * (.5 + 1.8 * pow(m, 3.)), cl * .75); ni += vec3(.55, .68, .95) * (pow(m, 90.) * .10 + smoothstep(.99965, .9998, m) * 2.6);
+    return mix(mix(k, du, tod.x), ni, tod.y); }
   vec3 skyAt(vec3 d){ float c = cos(-skyYaw), s = sin(-skyYaw); d = vec3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
     vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1., 1.)) * 0.31830988 + 0.5); vec3 k = clamp(texture2D(sky, uv).rgb * skyGain, 0., 60.); float y = max(d.y, 0.);
     k *= mix(vec3(1.), vec3(.93, 1.02, 1.12), (1. - smoothstep(.2, .9, k.r)));                       // bleus un peu plus francs
-    return mix(k, vec3(.60, .74, .88), exp(-y * 9.) * .62); }`;
-const skyU = () => ({ sky: { value: skyHDR }, skyYaw: { value: SKY_YAW }, skyGain: { value: skyLDR ? 1.0 : 1.12 } });
+    k = mix(k, vec3(.60, .74, .88), exp(-y * 9.) * .62); if (tod.x + tod.y > .001) { float c2 = cos(skyYaw), s2 = sin(skyYaw); k = todSky(k, vec3(d.x * c2 - d.z * s2, d.y, d.x * s2 + d.z * c2)); } return k; }`;
+const skyU = () => ({ tod: TODU.tod, tdir: TODU.tdir, sky: { value: skyHDR }, skyYaw: { value: SKY_YAW }, skyGain: { value: skyLDR ? 1.0 : 1.12 } });
 const mkDome = () => { const m = new THREE.Mesh(new THREE.SphereGeometry(9000, 64, 32), new THREE.ShaderMaterial({ uniforms: skyU(), side: THREE.BackSide, depthWrite: false,
   vertexShader: 'varying vec3 vD; void main(){ vD = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vD, 1.); }',
   fragmentShader: SKY_GLSL + `varying vec3 vD; void main(){ vec3 d = normalize(vD); d.y = max(d.y, 0.002); gl_FragColor = vec4(skyAt(d), 1.);
@@ -200,12 +210,14 @@ const envSea = new THREE.Mesh(new THREE.CircleGeometry(5000, 48).rotateX(-Math.P
 envSea.position.y = -2; envScene.add(envSea);
 const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }); const cubeCam = new THREE.CubeCamera(0.5, 20000, cubeRT); cubeCam.position.set(0, 15, 0); cubeCam.update(renderer, envScene);
 const ENV = cubeRT.texture;
-{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(cubeRT.texture).texture; scene.environmentIntensity = 0.72; pm.dispose(); }
+let envRT = null; const envBake = () => { cubeCam.update(renderer, envScene); const pm = new THREE.PMREMGenerator(renderer), o = envRT; envRT = pm.fromCubemap(cubeRT.texture); if (scene.environment || !o) scene.environment = envRT.texture; pm.dispose(); if (o) o.dispose(); };
+envBake(); scene.environmentIntensity = 0.72;
 const sun = new THREE.DirectionalLight(0xfff0da, 2.45); sun.position.copy(sunDir).multiplyScalar(60); scene.add(sun);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = isMobile() ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; sun.castShadow = true; { const n = isMobile() ? 1024 : 2048; sun.shadow.mapSize.set(n, n); }
 Object.assign(sun.shadow.camera, { left: -21, right: 21, top: 24, bottom: -20, near: 10, far: 140 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.target.position.set(0, 10, 0); sun.position.y += 10; scene.add(sun.target);
 const fill = new THREE.DirectionalLight(0xcfe0ff, 0.35); fill.position.set(-35, 14, -18); scene.add(fill);     // lumière renvoyée par le ciel, côté ombre
-scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x2a5a74, 0.35));
+const hemi0 = new THREE.HemisphereLight(0xcfe2ff, 0x2a5a74, 0.35); scene.add(hemi0);
+const frontale = new THREE.PointLight(0xffe2b8, 0, 9, 1.2);          // la nuit, une lampe frontale éclaire ce que l'on regarde de près
 
 /* ---------- mer : voir mer.js */
 const wn = await tl.loadAsync('assets/waternormals.png'); wn.wrapS = wn.wrapT = THREE.RepeatWrapping; wn.anisotropy = 4;
@@ -215,7 +227,7 @@ const BOAT_SPEED = CFG.vitesse_ms ?? 8.2;                       // m/s (≈ 16 n
 const rig = new THREE.Group(); scene.add(rig);
 const boat = new THREE.Group(); rig.add(boat);
 // la caméra : solidaire du bateau de près (les noms ne bougent pas à l'écran), stabilisée comme un drone de loin (horizon droit, c'est le bateau qui gîte et tangue)
-const camRig = new THREE.Group(); scene.add(camRig); camRig.add(camera);
+const camRig = new THREE.Group(); scene.add(camRig); camRig.add(camera); camera.add(frontale); frontale.position.set(0, 0.12, 0.05);
 const _q0 = new THREE.Quaternion(), _cw = new THREE.Vector3();
 function placeCamRig() {
   const p = camera.position, dm = Math.hypot(p.x, p.z + 0.9 + 0.107 * p.y) + Math.max(0, p.y - 32), dc = p.distanceTo(CK_EYE0), k = THREE.MathUtils.smoothstep(Math.min(dm, dc), 3, 15);
@@ -227,7 +239,7 @@ const CK_EYE0 = new THREE.Vector3(0, 1.36, -4.9); let seaT = 0;
 const sea = createSea({ renderer, scene, rig, sun, sunDir, skyGLSL: SKY_GLSL, skyUniforms: skyU, nmap: wn, ecume, mobile: isMobile(), amp: CFG.mer_amplitude ?? 1 });
 function seaStep(t) {
   seaT = t; const close = nav.d < 1.3 && !camOverride && !ck.on, inside = ck.on && PANO && pano.a > 0.97;
-  rig.updateMatrixWorld(true); sea.update(t, t * BOAT_SPEED, BOAT_SPEED, camera, scan ? [dome, scan.group] : [dome], { calm: close || inside }); if (scan) { const cp = camera.position; scanU.bInv.value.copy(boat.matrixWorld).invert(); scan.U.dehors.value = cp.z < -7.3 || cp.z > -4.2 || Math.abs(cp.x) > 1.95 || cp.y > 2.2 ? 1 : 0; _sph.center.set(0, 1.4, -5.7).applyMatrix4(boat.matrixWorld); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); scan.group.visible = _fr.intersectsSphere(_sph); scan.update(camera); }
+  rig.updateMatrixWorld(true); sea.update(t, t * BOAT_SPEED, BOAT_SPEED, camera, [dome, cabFond, ...(scan ? [scan.group] : []), ...(cab ? [cab.group] : [])], { calm: close || inside }); if (scan) { const cp = camera.position; scanU.bInv.value.copy(boat.matrixWorld).invert(); scan.U.dehors.value = cp.z < -7.3 || cp.z > -4.2 || Math.abs(cp.x) > 1.95 || cp.y > 2.2 ? 1 : 0; _sph.center.set(0, 1.4, -5.7).applyMatrix4(boat.matrixWorld); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); scan.group.visible = _fr.intersectsSphere(_sph); layerScans(); scan.update(camera); if (cab) cab.update(camera); placeCabTags(); }
 }
 
 // --- modèle du bateau (visite 3D d'Ulysse, déco 2026) : on retire le fût d'origine (très simplifié) et on pose le mât lissé
@@ -259,7 +271,7 @@ gltf.scene.traverse(o => {
 });
 gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 // matières : gelcoat verni pour la coque et le roof, voiles mates et translucides (le soleil passe au travers), carbone verni
-const SAILU = { time: { value: 0 }, sunV: { value: new THREE.Vector3() } };
+const SAILU = { sunI: { value: 1 }, amb: { value: 1 }, time: { value: 0 }, sunV: { value: new THREE.Vector3() } };
 {
   const seen = new Set();
   gltf.scene.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) {
@@ -275,12 +287,12 @@ const SAILU = { time: { value: 0 }, sunV: { value: new THREE.Vector3() } };
     else if (/^(sail_MS|J0|J2|J3|J4|large_g|small_g|spi)/.test(n)) {
       const main = /^sail_MS/.test(n); m.roughness = 0.62; if (m.normalScale) m.normalScale.set(1.15, 1.15);
       m.onBeforeCompile = sh => {
-        Object.assign(sh.uniforms, { uT: SAILU.time, uSun: SAILU.sunV });
+        Object.assign(sh.uniforms, { uT: SAILU.time, uSun: SAILU.sunV, uSunI: SAILU.sunI });
         // frémissement : quelques centimètres près de la chute, l'onde court vers l'arrière
         sh.vertexShader = 'uniform float uT; varying vec3 vSP;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
           vSP = (modelMatrix * vec4(position, 1.)).xyz;`);
-        sh.fragmentShader = 'uniform vec3 uSun; varying vec3 vSP;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-          { float b = max(dot(-normal, uSun), 0.); vec3 tc = diffuseColor.rgb * diffuseColor.rgb * .55 + diffuseColor.rgb * .45; reflectedLight.directDiffuse += tc * vec3(1., .90, .74) * (.02 + .80 * b) * ${main ? '1.15' : '0.95'}; }`);
+        sh.fragmentShader = 'uniform vec3 uSun; uniform float uSunI; varying vec3 vSP;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          { float b = max(dot(-normal, uSun), 0.); vec3 tc = diffuseColor.rgb * diffuseColor.rgb * .55 + diffuseColor.rgb * .45; reflectedLight.directDiffuse += tc * vec3(1., .90, .74) * (.02 + .80 * b) * uSunI * ${main ? '1.15' : '0.95'}; }`);
       };
     }
     m.needsUpdate = true;
@@ -370,9 +382,9 @@ for (const t of tiles) {
   t.loTex = new THREE.CanvasTexture(t.lo); t.loTex.colorSpace = THREE.SRGBColorSpace; t.loTex.anisotropy = maxAniso;
   t.mat = new THREE.MeshStandardMaterial({ map: t.loTex, color: 0xdfe1e2, roughness: 0.55, metalness: 0,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  t.mat.onBeforeCompile = sh => { sh.uniforms.uSun = SAILU.sunV;      // côté ombre, la mer et les voiles renvoient de la lumière : les noms restent lisibles
-    sh.fragmentShader = 'uniform vec3 uSun;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.62, .60, .57) * (1. - clamp(dot(normal, uSun) * 2.2, 0., 1.));`); };
+  t.mat.onBeforeCompile = sh => { sh.uniforms.uSun = SAILU.sunV; sh.uniforms.uAmb = SAILU.amb;      // côté ombre, la mer et les voiles renvoient de la lumière : les noms restent lisibles
+    sh.fragmentShader = 'uniform vec3 uSun; uniform float uAmb;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * uAmb * vec3(.62, .60, .57) * (1. - clamp(dot(normal, uSun) * 2.2, 0., 1.));`); };
   t.mesh = new THREE.Mesh(gridGeom(P, N, UV, ns, nc), t.mat); t.mesh.userData.tile = t;
   boat.add(t.mesh); decalMeshes.push(t.mesh);
   drawTile(t, t.lo, TXD_LO, false); t.loTex.needsUpdate = true;
@@ -459,10 +471,10 @@ function drawTile(t, cv, TXD, hi) {
       continue;
     }
     for (let c = 0; c < NC; c++) {
-      const sl = enc(t.f, r, c), o = owner[sl], sa = -w / 2 + c * w / 3, sb = sa + w / 3;
+      const sl = enc(t.f, r, c), lv = LIVE.on && LIVE.sl === sl, o = lv ? 0 : owner[sl], sa = -w / 2 + c * w / 3, sb = sa + w / 3;
       let x0 = xOf(sa), x1 = xOf(sb); if (x0 > x1) [x0, x1] = [x1, x0];
       if (o >= 0) {
-        const d = D[o];
+        const d = lv ? { p: LIVE.p || (LIVE.n ? '' : 'Ton'), n: LIVE.n || (LIVE.p ? '' : 'nom'), local: true } : D[o];
         if (hi) {
           const fit = fitName(ctx, d, (x1 - x0) - rowPx * .35, rowPx, false);
           ctx.fillStyle = d.local ? '#b0101c' : '#13294b'; ctx.font = `600 ${fit.size}px ${STICK_FONT}`;
@@ -622,7 +634,7 @@ const ckPanels = TYPO_KIDS.map((kid, s) => {
   const geo = new THREE.PlaneGeometry(w, h), uv = geo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (a[0] + uv.getX(i) * a[2]) / CKR[0], 1 - (a[1] + (1 - uv.getY(i)) * a[3]) / CKR[1]);
   const mesh = new THREE.Mesh(geo, PANO ? new THREE.MeshBasicMaterial({ map: ckTex, color: 0xe4e4e4, transparent: true, premultipliedAlpha: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }) : printMat(ckTex));
-  if (PANO) { mesh.renderOrder = 8; mesh.visible = false; }
+  if (PANO) { mesh.renderOrder = 9; mesh.visible = false; }
   const B4 = new THREE.Matrix4().makeBasis(R, U, N); mesh.matrixAutoUpdate = false; mesh.matrix.copy(B4).setPosition(C); mesh.userData.side = s; boat.add(mesh);
   return { s, mesh, C, R, U, N, w, h, a };
 });
@@ -653,12 +665,26 @@ function mergeScan() {
 let scanU = null; const _sph = new THREE.Sphere(new THREE.Vector3(), 2.6), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
 function loadPano() {
   if (!PANO || pano.loading) return pano.loading;
-  return pano.loading = createScan({ renderer, parent: boat, url: `assets/cockpit${isMobile() || (navigator.hardwareConcurrency || 8) < 6 || CFG.scan_leger ? '-leger' : ''}.bin` }).then(S => {
-    scan = S; S.onsort = () => { dirty = true; }; pano.ready = true; dirty = true; ckPanels.forEach(P => P.mesh.visible = true);
+  return pano.loading = createScan({ renderer, parent: boat, url: `assets/cockpit${scanSuffix()}.bin` }).then(S => {
+    scan = S; S.U.lum.value.set(...HEURES[heure].scan); S.onsort = () => { dirty = true; }; pano.ready = true; dirty = true; ckPanels.forEach(P => P.mesh.visible = true);
     mergeScan();
   }).catch(e => console.warn('scan du cockpit indisponible', e));
 }
 function setPano() {}
+let cab = null, cabLoading = null; const M3 = new THREE.Vector3(-0.030, 0.3956, 0.3747), C3 = (x, y, z) => new THREE.Vector3(x, y, z).add(M3);
+const cabFond = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.2, 8.6), new THREE.MeshBasicMaterial({ color: 0x2b2d31, side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false })); cabFond.position.set(0, 1, 0.1); cabFond.renderOrder = 2; cabFond.visible = false; boat.add(cabFond);
+const inCabin = () => ck.on && camera.position.z > -4.15 && camera.position.z < 4.6 && camera.position.y < 2.1;
+function loadCabin() {
+  if (cabLoading) return cabLoading; loadPano();
+  return cabLoading = createScan({ renderer, parent: boat, url: `assets/cabine${scanSuffix()}.bin`, order: 5 }).then(S => { cab = S; S.U.lum.value.set(...HEURES[heure].scan); S.onsort = () => { dirty = true; }; dirty = true;
+    gltf.scene.traverse(o => { if (o.isMesh && /^cabin/.test(o.parent?.name || o.name)) o.visible = false; }); }).catch(e => console.warn('scan de la cabine indisponible', e));
+}
+const scanSuffix = () => isMobile() || (navigator.hardwareConcurrency || 8) < 6 || CFG.scan_leger ? '-leger' : '';
+function layerScans() { if (HEURES[heure].lamp) frontale.intensity = HEURES[heure].lamp * (ck.on ? 0.22 : 1);                         // de dehors ou du cockpit : la cabine derrière, le cockpit devant ; dans la cabine : l'inverse, et rien du modèle ne la cache
+  const inside = camera.position.z > -4.15 && camera.position.z < 4.6 && camera.position.y < 2.1 && Math.abs(camera.position.x) < 2.7; cabFond.visible = inside && !!cab;
+  const set = (S, o) => { S.group.children[0].renderOrder = o; S.group.children[1].renderOrder = o + 1; }; if (scan) set(scan, inside ? 3 : 6);
+  if (cab) { set(cab, inside ? 6 : 4); cab.group.children[0].material.depthTest = !inside; cab.group.children[1].visible = !inside; cab.U.porte.value = inside ? 0 : 1; cab.U.eyeB.value.copy(camera.position); cab.group.visible = inside || (camera.position.z < -4.15 && camera.position.distanceTo(CK_HOME) < 9); }
+}
 // pixel de référence (X, Y) d'un portrait → point 3D sur sa paroi
 function ckPt(s, X, Y, out = new THREE.Vector3()) { const P = ckPanels[s]; if (!P) return out.copy(ckEye);
   return out.copy(P.C).addScaledVector(P.R, ((X - P.a[0]) / P.a[2] - 0.5) * P.w).addScaledVector(P.U, (0.5 - (Y - P.a[1]) / P.a[3]) * P.h).addScaledVector(P.N, 0.002); }
@@ -709,7 +735,7 @@ function drawPortrait(ctx, kid, side, k) {      // chaque place est une case : l
   const T = document.createElement('canvas'); T.width = w; T.height = h; const t = T.getContext('2d'); t.textAlign = 'left'; t.textBaseline = 'middle'; t.fillStyle = '#000';
   for (let c = 0; c < CKC.length; c++) {
     const q = CKC[c]; if (q[0] !== side) continue;
-    const i = ckOwner[c], nm = i >= 0 ? D[i].p + ' ' + D[i].n : 'Ton nom ici', bx = q[1] * k - X, by = q[2] * k - Y, bw = (q[3] - q[1]) * k, bh = (q[4] - q[2]) * k, fz = q[5] * k * 1.12;
+    const lv = LIVE.on && DS.zone === 'ck' && c === DS.ck, i = lv ? 0 : ckOwner[c], nm = lv ? (`${LIVE.p} ${LIVE.n}`.trim() || 'Ton nom') : i >= 0 ? D[i].p + ' ' + D[i].n : 'Ton nom ici', bx = q[1] * k - X, by = q[2] * k - Y, bw = (q[3] - q[1]) * k, bh = (q[4] - q[2]) * k, fz = q[5] * k * 1.12;
     t.font = `800 ${fz}px ${STICK_FONT}`; const tw = t.measureText(nm).width || 1; let sx = bw / tw, sy = 1; if (sx < 0.62) { sy = sx / 0.62; }
     t.save(); t.translate(bx, by + bh * 0.53); t.scale(sx, sy); t.globalAlpha = i >= 0 ? 1 : 0.5; t.fillText(nm, 0, 0); t.restore();
   }
@@ -769,7 +795,27 @@ function drawCk() {
       else { ctx.fillStyle = 'rgba(43,182,115,.22)'; ctx.fill(); ctx.strokeStyle = 'rgba(22,140,82,.95)'; ctx.lineWidth = Math.max(1, 1.3 * k); ctx.stroke(); }
     }
   }
+  if (LIVE.on && DS.step === 3 && DS.zone === 'ck' && DS.ck >= 0) drawLiveCk();
   ckTex.needsUpdate = true; dirty = true;
+}
+function drawLiveCk() {                        // en rouge sur une étiquette blanche pendant la saisie ; au récapitulatif, il prend sa couleur dans le visage
+  const ctx = ckCanvas.getContext('2d'), k = ckCanvas.width / CKR[0], q = CKC[DS.ck], x0 = q[1] * k, y0 = q[2] * k, w = (q[3] - q[1]) * k, h = (q[4] - q[2]) * k, nm = `${LIVE.p} ${LIVE.n}`.trim() || 'Ton nom';
+  ctx.save(); ctx.fillStyle = '#fff'; ctx.fillRect(x0 - h * 0.08, y0, w + h * 0.16, h); ctx.fillStyle = '#ce111e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = `800 ${h * 0.86}px ${STICK_FONT}`;
+  const tw = ctx.measureText(nm).width || 1, sx = Math.min(1.25, w / tw), sy = sx < 0.62 ? sx / 0.62 : 1; ctx.translate(x0 + (w - tw * sx) / 2, y0 + h * 0.54); ctx.scale(sx, sy); ctx.fillText(nm, 0, 0); ctx.restore();
+}
+let liveQ = 0;
+function liveType() {                          // à chaque lettre
+  LIVE.p = $('dPrenom').value.trim(); LIVE.n = $('dNom').value.trim(); if (!LIVE.on || liveQ) return;
+  liveQ = requestAnimationFrame(() => { liveQ = 0; if (!LIVE.on) return; if (DS.zone === 'ck') { drawLiveCk(); ckTex.needsUpdate = true; dirty = true; } else if (LIVE.sl >= 0) redrawSlot(LIVE.sl);
+    $('spotTxt').textContent = LIVE.p || LIVE.n ? `${LIVE.p} ${LIVE.n}`.trim() : 'Écris ton nom'; });
+}
+function liveOff() { if (!LIVE.on) return; const sl = LIVE.sl; LIVE.on = false; LIVE.sl = -1; if (sl >= 0) redrawSlot(sl); else drawCk(); }
+function liveStep(n) {                         // étape 3 : la caméra va à la place choisie ; étape 4 : elle recule, le nom est dans le portrait
+  if (n < 3) return liveOff();
+  LIVE.p = $('dPrenom').value.trim(); LIVE.n = $('dNom').value.trim(); const inCk = DS.zone === 'ck';
+  if (inCk) { if (DS.ck < 0) DS.ck = fastest('ck'); if (DS.ck < 0) return; LIVE.on = true; LIVE.sl = -1; drawCk(); const v = n === 3 ? ckViewCell(DS.ck, ckReadVis(DS.ck) * 0.4) : ckViewPanel(CKC[DS.ck][0]);
+    enterCockpit(v).then(ok => { if (ok && LIVE.on) { spotCk = DS.ck; $('spotTxt').textContent = n === 3 ? 'Écris ton nom' : 'Ton nom est ici'; $('spot').classList.add('show'); $('spot').classList.toggle('pick', n === 3); liveType(); dirty = true; } }); }
+  else { const sl = DS.slot >= 0 ? DS.slot : nextAuto(); if (sl < 0) return; LIVE.on = true; LIVE.sl = sl; redrawSlot(sl); showSlot(sl, true); if (n === 4) nav.td = closeD() * 1.8; liveType(); }
 }
 function ckRect(c) {
   rig.updateMatrixWorld(); camera.updateMatrixWorld(); const r = stage.getBoundingClientRect(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -839,7 +885,7 @@ const ckArrive = v => [{ p: new THREE.Vector3(0, 5.2, -19), t: new THREE.Vector3
 async function enterCockpit(v = ckViewPanel(0), my = ++token, via = null, intro = false) {
   loadPano();
   stopAuto(); hideTip(); if (!intro) landingSpin = false; spotSlot = -1; $('spot').classList.remove('show');
-  if (ck.on && !camOverride) { ckTurn(v); await sleep(reduce ? 0 : 1300); return my === token; }   // déjà dans le cockpit : on tourne la tête
+  if (ck.on && !camOverride) { if (!inCabin()) ckTurn(v); if (inCabin()) { const pts = [curPose(), ...CAB_DOOR(true), { p: v.eye.clone(), t: v.eye.clone().add(ckDir(v.yaw, v.pitch)), u: WUP.clone(), f: v.fov }]; ckSet(v); return flyPath(pts, 4200, my); } await sleep(reduce ? 0 : 1300); return my === token; }   // déjà dans le cockpit : on tourne la tête
   let back = null;
   if (!via && !ck.on && !camOverride && Math.cos(nav.th) < 0 && nav.d < 6) {                        // près du mât à tribord : on ressort par l'arrière du foc
     back = [nav.s, nav.th, nav.d]; if (!await flyKeys(stbOut(0, nav.s, nav.th, nav.d), my)) return false; via = [STB_AFT]; }
@@ -857,16 +903,35 @@ async function leaveCockpit(my = ++token) {
     if (!await leaveCockpitVia([STB_AFT], [s0, th + STB_SLOT[0][0], STB_SLOT[0][1]], 4200, my)) return false;
     return flyKeys(stbIn(0, s0, th, d), my); }
   const A = curPose(), P = new THREE.Vector3(), T = new THREE.Vector3(), U = new THREE.Vector3(); mastPose(P, T, U);
-  const pts = [A, { p: CK_HOME.clone().add(new THREE.Vector3(0, 0.1, -0.7)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: Math.min(70, Math.max(A.f, BASE_FOV)) },
+  const cabWas = inCabin(), pts = [A, ...(cabWas ? CAB_DOOR(true) : []), { p: CK_HOME.clone().add(new THREE.Vector3(0, 0.1, -0.7)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: Math.min(70, Math.max(A.f, BASE_FOV)) },
     { p: new THREE.Vector3(0, 1.9, -10.5), t: new THREE.Vector3(0, 1.6, -4), u: WUP.clone(), f: BASE_FOV }, { p: new THREE.Vector3(0, 6.5, -20), t: new THREE.Vector3(0, 3, -5), u: WUP.clone(), f: BASE_FOV }, { p: P, t: T, u: U, f: BASE_FOV }];
-  setCkMode(false); const ok = await flyPath(pts, 3800, my); return ok;
+  setCkMode(false); const ok = await flyPath(pts, cabWas ? 6800 : 3800, my); return ok;
+}
+// ---------- la cabine : on y entre par la porte du cockpit ; points de vue relevés dans le scan (App-Live-Refonte, bateaux.json)
+const CAB_PTS = [['La couchette', [1.3, 0.95, -3.4], [0.35, 1.2, -2.3]], ['Le réchaud', [-0.29, 0.6, -4.29], [-0.05, 0.98, -3.75]], ['L\'écran de bord', [-0.55, 0.92, -4.16], [-0.05, 1.12, -3.3]], ['La soute à voiles', [0, 0.6, 3.4], [0, 1.1, 1.2]], ['La porte du cockpit', [0, 0.95, -4.6], [0.1, 1.1, -2.6]]];
+const CAB_DOOR = out => { const L = [{ p: new THREE.Vector3(0.36, 1.5, -5.35), t: C3(0, 0.95, -3.5), u: WUP.clone(), f: 56 }, { p: C3(0.02, 1.08, -4.75), t: C3(0, 0.98, -2), u: WUP.clone(), f: 60 }, { p: C3(0.04, 1.1, -4.1), t: C3(0, 0.9, 0), u: WUP.clone(), f: 62 }];
+  return out ? L.reverse().map(q => ({ ...q, t: q.p.clone().add(new THREE.Vector3(0, 0, -1.5)) })) : L; };
+const cabView = (E, T, f) => { const eye = C3(...E), L = ckLook(C3(...T), eye); return { eye, yaw: L.yaw, pitch: L.pitch, fov: f }; };
+const cabStart = () => cabView([0.02, 1.15, -3.1], [0, 0.85, 1.5], stageW() / stage.clientHeight > 0.9 ? 68 : 80);
+async function enterCabin(v = cabStart(), my = ++token) {
+  loadCabin(); hideTip(); spotSlot = spotCk = -1; $('spot').classList.remove('show');
+  if (inCabin() && !camOverride) { ckTurn(v); await sleep(1300); return my === token; }
+  if (!ck.on && !await enterCockpit(ckViewAll(), my, null, landingSpin)) return false;
+  const t0 = performance.now(); while (!cab && performance.now() - t0 < 20000) { await sleep(200); if (my !== token) return false; }
+  const pts = [curPose(), ...CAB_DOOR(false), { p: v.eye.clone(), t: v.eye.clone().add(ckDir(v.yaw, v.pitch)), u: WUP.clone(), f: v.fov }]; ckSet(v); return flyPath(pts, 5200, my);
+}
+const cabTags = CAB_PTS.map(([nom, at, eye]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'cabtag'; b.textContent = nom; b.hidden = true; b.onclick = () => { const v = cabView(eye, at, 58); if (landingSpin) { landingSpin = false; token++; } ckTurn(v); }; stage.appendChild(b); return { b, at: C3(...at) }; });
+function placeCabTags() {
+  const on = inCabin() && !camOverride, W = stage.clientWidth, H = stage.clientHeight; $('btnCab').setAttribute('aria-pressed', inCabin());
+  for (const T of cabTags) { if (!on) { T.b.hidden = true; continue; } _v.copy(T.at).applyMatrix4(boat.matrixWorld); const d = _v.distanceTo(_cw.setFromMatrixPosition(camera.matrixWorld)); _v.project(camera);
+    const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; T.b.hidden = _v.z > 1 || d < 0.9 || x < 70 || x > stageW() - 70 || y < 70 || y > H - 110; T.b.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`; }
 }
 const CK_AFT = () => [{ p: CK_HOME.clone().add(new THREE.Vector3(0, 0.1, -0.7)), t: new THREE.Vector3(0, 1.5, -3.5), u: WUP.clone(), f: BASE_FOV },
   { p: new THREE.Vector3(0, 1.9, -10.5), t: new THREE.Vector3(0, 1.6, -4), u: WUP.clone(), f: BASE_FOV }];
 const STB_AFT = { p: new THREE.Vector3(-5, 4.5, -12), t: new THREE.Vector3(-1, 3.5, -4), u: WUP.clone(), f: BASE_FOV };   // derrière le bateau, à tribord
 async function leaveCockpitVia(via, end, ms, my) {          // via : poses de passage après l'arrière du cockpit ; end = [s, th, d] sur le mât
   if (!ck.on) return true; hideTip(); spotCk = -1; $('spot').classList.remove('show');
-  const E = navPose(...end); setCkMode(false); const ok = await flyPath([curPose(), ...CK_AFT(), ...via, E], ms, my);
+  const cabWas = inCabin(), E = navPose(...end); setCkMode(false); const ok = await flyPath([curPose(), ...(cabWas ? CAB_DOOR(true) : []), ...CK_AFT(), ...via, E], ms + (cabWas ? 3000 : 0), my);
   if (ok) { nav.s = nav.ts = end[0]; nav.th = nav.tth = end[1]; nav.d = nav.td = end[2]; dirty = true; }
   return ok;
 }
@@ -937,7 +1002,7 @@ function frame(now) {
     const k = 1 - Math.exp(-dt * 12), kd = 1 - Math.exp(-dt * 6);
     nav.s += (nav.ts - nav.s) * k; nav.th += (nav.tth - nav.th) * k; nav.d *= Math.pow(nav.td / nav.d, kd);
   }
-  { const dc = camera.position.distanceTo(CK_HOME); pano.a = scan && dc < 1.6 ? 1 : 0; $('ckCredit').hidden = !(scan && dc < 3.2); }
+  { const dc = camera.position.distanceTo(CK_HOME); pano.a = scan && dc < 1.6 ? 1 : 0; $('ckCredit').hidden = !((scan && dc < 3.2) || (cab && inCabin())); }
   if (ck.on && !nav.auto) { const k2 = 1 - Math.exp(-dt * 4.2); ck.tpitch = clamp(ck.tpitch, -1.3, 1.3); ck.tfov = clamp(ck.tfov, CK_FOV_MIN, CK_FOV_MAX);
     const dy = ck.tyaw - ck.yaw, dp = ck.tpitch - ck.pitch, df = Math.log(ck.tfov / ck.fov); ck.yaw += dy * k2; ck.pitch += dp * k2; ck.fov *= Math.exp(df * k2); if (ckEye.distanceToSquared(ck.eye) > 1e-8) { ckEye.lerp(ck.eye, k2); dirty = true; }
     if (Math.abs(dy) + Math.abs(dp) + Math.abs(df) > 1e-4) dirty = true; }
@@ -957,7 +1022,7 @@ function updateOverlays() {
   const h = hOf(nav.s); setAlti(h);
   $('faceLbl').textContent = nav.d > 6 ? 'Vue d\'ensemble' : (Math.cos(nav.th) >= 0 ? FACEN[0] : FACEN[1]);
   $('flipTxt').textContent = ck.on ? ckKidName(1 - ckSide()) : Math.cos(nav.th) >= 0 ? FACEN[1] : FACEN[0];
-  if (ck.on || camOverride) $('faceLbl').textContent = ck.on ? 'Cockpit' : $('faceLbl').textContent;
+  if (ck.on || camOverride) $('faceLbl').textContent = ck.on ? (inCabin() ? 'Cabine' : 'Cockpit') : $('faceLbl').textContent;
   const sp = $('spot');
   if (spotCk >= 0 && ck.on && !camOverride) { if (placeBox(sp, ckRect(spotCk), 5)) fitLbl(sp); }
   else if (spotSlot >= 0 && !ck.on) { if (placeBox(sp, screenRect(spotSlot, spotWhole), 5)) fitLbl(sp); }
@@ -1022,8 +1087,9 @@ addEventListener('keydown', e => {
 });
 let hoverT = 0;
 function hoverAt(x, y) { if (ck.on) return; const now = performance.now(); if (now - hoverT < 40) return; hoverT = now; const sl = pickAt(x, y); if (sl !== hoverSlot) { hoverSlot = sl ?? -1; $('hover').classList.toggle('free', hoverSlot >= 0 && owner[hoverSlot] < 0); dirty = true; } }
-$('btnFlip').onclick = () => { if (ck.on) { ckTurn(ckViewPanel(1 - ckSide())); return; } stopAuto(); const f = Math.cos(nav.tth) >= 0 ? 1 : 0; nav.tth = f ? Math.PI : 0; if (nav.td > 4) nav.td = D0; nav.ts = namedS(f, nav.ts, 0.35); };
-$('btnOver').onclick = () => { stopAuto(); if (nav.td > 6) { nav.td = D0; } else { nav.td = 34; nav.tth = 0.55; } };
+$('btnCab').onclick = () => { if (inCabin()) enterCockpit(ckViewAll()); else enterCabin(); };
+$('btnFlip').onclick = () => { if (ck.on) { const v = ckViewPanel(1 - ckSide()); if (inCabin()) enterCockpit(v); else ckTurn(v); return; } stopAuto(); const f = Math.cos(nav.tth) >= 0 ? 1 : 0; nav.tth = f ? Math.PI : 0; if (nav.td > 4) nav.td = D0; nav.ts = namedS(f, nav.ts, 0.35); };
+$('btnOver').onclick = () => { stopAuto(); if (ck.on) { spotCk = -1; nav.s = nav.ts = 8; nav.th = nav.tth = 0.55; nav.d = nav.td = 34; leaveCockpit(); return; } if (nav.td > 6) { nav.td = D0; } else { nav.td = 34; nav.tth = 0.55; } };
 $('btnIn').onclick = () => { if (ck.on) { ck.tfov /= 1.5; dirty = true; } else nav.td = clamp(nav.td / 1.5, D_MIN, D_MAX); };
 $('btnOut').onclick = () => { if (ck.on) { ck.tfov *= 1.5; dirty = true; } else nav.td = clamp(nav.td * 1.5, D_MIN, D_MAX); };
 let hintTimer = setTimeout(() => hint(false), 9000);
@@ -2008,7 +2074,8 @@ function cta(g, x, y, w, s, info, a = 1) {           // « Toi aussi, dès 10 �
 }
 
 // les trois formats d'image
-async function makeCard(fk, o, me) {
+async function makeCard(...a) { const h0 = heure; setHeure('jour'); try { return await makeCard0(...a); } finally { setHeure(h0); } }
+async function makeCard0(fk, o, me) {
   await socFonts(); const F = SOC_FMT[fk], info = socInfo(o, me), kidImg = info.k ? await loadImg(info.k.photo) : null, phImg = info.ph ? await loadImg(info.ph) : null;
   const cv = document.createElement('canvas'); cv.width = F.w; cv.height = F.h; const g = cv.getContext('2d');
   g.fillStyle = C_ABYSSE; g.fillRect(0, 0, F.w, F.h);
@@ -2068,7 +2135,8 @@ function drawFilm(F, t) {
     setFont(g, 400, 28 * s, F_BODY); g.fillStyle = C_BRUME; g.fillText(TAGS(), W / 2, H * .44 + 340 * s + px + 14 * s);
     brand(g, W / 2 - 230 * s, H * .86, 40 * s); g.restore(); }
 }
-async function makeFilm(o, me, onFrame) {
+async function makeFilm(...a) { const h0 = heure; setHeure('jour'); try { return await makeFilm0(...a); } finally { setHeure(h0); } }
+async function makeFilm0(o, me, onFrame) {
   if (!canFilm()) throw new Error('nosupport');
   await socFonts(); const info = socInfo(o, me), kidImg = info.k ? await loadImg(info.k.photo) : null, phImg = info.ph ? await loadImg(info.ph) : null;
   const W = 720, H = 1280, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.fillStyle = C_ABYSSE; g.fillRect(0, 0, W, H);
@@ -2484,7 +2552,7 @@ function startDon() {
   if (!$('villesList').children.length) $('villesList').innerHTML = VILLES.map(v => `<option value="${esc(v)}">`).join('');
 }
 $('btnDon').onclick = startDon; $('btnDon2').onclick = startDon;
-$('donBack').onclick = () => { if (DS.step > 1) gotoStep(DS.step - 1); else { setPick(false); setView('home'); spotSlot = -1; spotCk = -1; $('spot').classList.remove('show', 'pick'); if (ck.on) leaveCockpit(); } };
+$('donBack').onclick = () => { if (DS.step > 1) gotoStep(DS.step - 1); else { liveOff(); setPick(false); setView('home'); spotSlot = -1; spotCk = -1; $('spot').classList.remove('show', 'pick'); if (ck.on) leaveCockpit(); } };
 function gotoStep(n) {
   DS.step = n; document.querySelectorAll('.dstep').forEach(d => d.classList.toggle('on', +d.dataset.step === n));
   $('steps').innerHTML = [1, 2, 3, 4].map(i => `<span class="${i <= n ? 'on' : ''}"></span>`).join('');
@@ -2493,7 +2561,9 @@ function gotoStep(n) {
   if (n === 1) renderAmounts();
   if (n === 2) renderPlace();
   if (n === 3) { if (!$('dPrenom').value && $('prenom').value) $('dPrenom').value = $('prenom').value; if (!$('dNom').value && $('nom').value) $('dNom').value = $('nom').value; drawSticker(); checkInfo(); }
+  if (n === 2 && DS.zone !== 'ck' && ck.on) { spotCk = -1; $('spot').classList.remove('show'); nav.s = nav.ts = 6; nav.th = nav.tth = 0; nav.d = nav.td = D0; leaveCockpit(); }
   if (n === 4) renderRecap();
+  liveStep(n);
   $('panel').scrollTop = 0;
 }
 document.querySelectorAll('[data-next]').forEach(b => b.onclick = () => gotoStep(DS.step + 1));
@@ -2565,7 +2635,7 @@ function drawSticker() {
   ctx.fillStyle = '#6b7a8c'; ctx.font = '600 20px system-ui, sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(`${inCk ? 'Cockpit · ' : ''}Taille réelle : ${(cellW * 100).toFixed(1).replace('.', ',')} × ${(rowH * 100).toFixed(1).replace('.', ',')} cm · lettres ≈ ${(fit.size / scale * 100 * 0.7).toFixed(1).replace('.', ',')} cm`, 12, H - 12);
 }
-['dPrenom', 'dNom'].forEach(id => $(id).addEventListener('input', () => { drawSticker(); checkInfo(); }));
+['dPrenom', 'dNom'].forEach(id => $(id).addEventListener('input', () => { drawSticker(); checkInfo(); liveType(); }));
 $('dMsg').addEventListener('input', e => { $('dCount').textContent = `${e.target.value.length} / ${CFG.message_max}`; });
 $('dOk').addEventListener('change', checkInfo);
 $('dPhoto').addEventListener('change', e => {            // photo réduite à 320 px, gardée dans ce navigateur (prototype)
@@ -2599,7 +2669,7 @@ $('pay').onclick = async () => {
   const pub = $('dPub').checked;
   const o = { slot: sl, p: DS.p, n: DS.n, v: vi, pal: palierOf(DS.amt), m: DS.msg, perso: -1, d: new Date().toISOString().slice(0, 10), e: kid >= 0 ? kid : ENF.enfants.length - 1, local: true, amt: DS.amt, ck: inCk ? DS.ck : -1, i: D.length, r: PAR ? PAR.i : -1,
               b: pub ? $('dBio').value.trim() : '', ph: pub ? DS.photo || '' : '', news: $('dNews').checked };
-  D.push(o); occupy(o); reindex();
+  liveOff(); D.push(o); occupy(o); reindex();
   try { const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); saved.push(o); localStorage.setItem(LOCAL_KEY, JSON.stringify(saved)); } catch (e) {}
   setPick(false); if (sl >= 0) redrawSlot(sl); DS.ck = -1; ckSel = -1; drawCk(); renderStats(); $('dPrenom').value = $('dNom').value = $('dMsg').value = $('dBio').value = ''; $('dOk').checked = false; DS.photo = ''; $('dPhotoPrev').hidden = true;
   travel(o);
@@ -2673,8 +2743,11 @@ async function introLoop(go = -1) {
     return hold();
   }
   if (go === 2 && (!await ckName(0) || !await mastName(1) || !await ckName(1))) return;
+  async function cabTour() { chap(3); if (!await enterCabin(cabStart(), my) || !live()) return false; await sleep(2600); if (!live()) return false;
+    for (const i of [0, 3]) { ckTurn(cabView(CAB_PTS[i][2], CAB_PTS[i][1], 60)); await sleep(4200); if (!live()) return false; } return true; }
+  if (go === 3 && !await cabTour()) return;
   while (live()) {
-    if (!await mastName(0) || !await ckName(0) || !await mastName(1) || !await ckName(1)) return;
+    if (!await mastName(0) || !await ckName(0) || !await mastName(1) || !await ckName(1) || (!isMobile() && !await cabTour())) return;
   }
 }
 document.querySelectorAll('#chap button').forEach((b, i) => b.onclick = () => { token++; stopAuto(); camOverride = null; landingSpin = true; spotSlot = spotCk = -1; $('spot').classList.remove('show'); setTimeout(() => introLoop(i), 30); });
@@ -2715,7 +2788,7 @@ function simplifier(garderEnv) {                       // matières simples, san
 }
 function controleRendu() {
   try {
-    const f = +(new URLSearchParams(location.search).get('rendu') || 0), hemi = new THREE.HemisphereLight(0xe6f0ff, 0x4d7388, 2.0);
+    const f = +(new URLSearchParams(location.search).get('rendu') || 0), hemi = RENDU.hemi = new THREE.HemisphereLight(0xe6f0ff, 0x4d7388, 2.0);
     const etapes = [() => { renderer.shadowMap.enabled = false; sun.castShadow = false; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); }); }, () => { scene.environment = null; scene.add(hemi); }, () => simplifier()];
     while (RENDU.etape < 3 && (RENDU.etape < f || mesureRendu() < 45)) etapes[RENDU.etape++]();
     if (RENDU.etape) mesureRendu();
@@ -2723,8 +2796,26 @@ function controleRendu() {
   app.dataset.rendu = RENDU.etape; console.info('rendu', RENDU.etape, RENDU.mesures.join(' '));
 }
 controleRendu();
+const HEURES = {      //        soleil/lune : couleur, force, hauteur ; ambiance ; mer ; scan ; lampe
+  jour: { t: [0, 0], c: 0xfff0da, i: 2.45, el: null, env: 0.72, hemi: 0.35, fill: 0.35, sail: 1, amb: 1, mer: [1, 1, 1], sp: [1, .92, .78], scan: [1, 1, 1], lamp: 0, nom: 'Jour' },
+  couchant: { t: [1, 0], c: 0xffa060, i: 2.1, el: 9, env: 0.85, hemi: 0.22, fill: 0.22, sail: 0.95, amb: 0.8, mer: [.52, .40, .42], sp: [1, .55, .26], scan: [.96, .80, .68], lamp: 0.2, nom: 'Couchant' },
+  nuit: { t: [0, 1], c: 0x9fbcff, i: 0.75, el: 34, env: 2.0, hemi: 0.10, fill: 0.05, sail: 0.10, amb: 0.16, mer: [.055, .075, .115], sp: [.10, .13, .19], scan: [.66, .54, .45], lamp: 2.6, nom: 'Nuit' } };
+function hauteurSoleil(d = new Date(), lat = 47.7, lon = -3.4) {      // degrés au-dessus de l'horizon à Lorient, le port d'attache
+  const j = (d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5, B = 2 * Math.PI * (j - 81) / 365, dec = 23.45 * Math.sin(B) * Math.PI / 180, eq = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B), h = (d.getUTCHours() * 60 + d.getUTCMinutes() + eq + 4 * lon) / 4 - 180, a = lat * Math.PI / 180;
+  return Math.asin(Math.sin(a) * Math.sin(dec) + Math.cos(a) * Math.cos(dec) * Math.cos(h * Math.PI / 180)) * 180 / Math.PI; }
+const heureAuto = () => { const a = hauteurSoleil(); return a > 7 ? 'jour' : a > -6 ? 'couchant' : 'nuit'; };
+
+function setHeure(k) {
+  const H = HEURES[k]; if (!H || k === heure) return; heure = k; TODU.tod.value.set(...H.t); const az = Math.atan2(SUN_DAY.z, SUN_DAY.x), el = H.el == null ? Math.asin(SUN_DAY.y) : THREE.MathUtils.degToRad(H.el);
+  sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)); sun.position.copy(sunDir).multiplyScalar(60); sun.position.y += 10; sun.color.set(H.c); sun.intensity = H.i; fill.intensity = H.fill; hemi0.intensity = H.hemi; if (RENDU.hemi) RENDU.hemi.intensity = 2.0 * (H.t[1] ? 0.16 : H.t[0] ? 0.6 : 1);
+  scene.environmentIntensity = H.env; SAILU.sunI.value = H.sail; SAILU.amb.value = H.amb; frontale.intensity = H.lamp; envSea.material.color.set(0x12384f).multiply(new THREE.Color(...H.mer)); envBake(); sea.setLight(H.mer, H.sp);
+  for (const S of [scan, cab]) if (S) S.U.lum.value.set(...H.scan); ckPanels.forEach(P => P.mesh.material.color.setRGB(...H.scan.map(x => x * 0.78))); cabFond.material.color.set(0x2b2d31).multiplyScalar(H.scan[0]); renderer.shadowMap.needsUpdate = true; dirty = true;
+  app.dataset.heure = k; const b = $('btnHeure'); b.title = `Lumière : ${H.nom}. Toucher pour changer`; b.setAttribute('aria-label', b.title); $('heureTxt').textContent = H.nom;
+}
+$('btnHeure').onclick = () => { const o = ['jour', 'couchant', 'nuit']; setHeure(o[(o.indexOf(heure) + 1) % 3]); };
+{ const q = new URLSearchParams(location.search).get('heure') || CFG.heure || 'auto'; app.dataset.heure = 'jour'; setHeure(HEURES[q] ? q : heureAuto()); }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); let n = 9; try { n = +(sessionStorage.getItem('ic-gl') || 0); sessionStorage.setItem('ic-gl', n + 1); } catch (x) {} if (n < 2) location.reload(); });
 requestAnimationFrame(frame);
 setTimeout(() => $('loading').classList.add('done'), 150);
 if (!location.hash) showLanding(); else fromHash();
-window.__dbg = {}; window.__mat = { RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
+window.__dbg = {}; window.__mat = { camPos: () => camera.position.toArray(), setHeure, hauteurSoleil, enterCabin, get cab() { return cab; }, loadCabin, DS, LIVE, RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };

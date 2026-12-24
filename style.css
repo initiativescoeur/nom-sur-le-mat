@@ -706,3 +706,11 @@ a.dn:hover { color: var(--ciel); }
   .v-landing .intro > .lphoto { width: 132px; min-height: 164px; } .lh1 { font-size: clamp(40px, 3.6vw, 60px); }
 }
 @media (max-width: 860px) { .app[data-view="landing"] .panel { max-height: 58%; } .hint { bottom: 112px; } .chap { bottom: 12px; left: 50%; transform: translateX(-50%); } .chap button { padding: 0 12px; font-size: 15px; white-space: nowrap; } }
+
+.heure { position: absolute; top: 10px; right: 62px; z-index: 3; height: 44px; padding: 0 14px 0 10px; border: 0; border-radius: 22px; background: rgba(7,22,41,.55); color: #fff; cursor: pointer; display: flex; align-items: center; gap: 6px; font: 800 15px/1 var(--display); letter-spacing: .04em; }
+.heure svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .heure path { display: none; }
+[data-heure="jour"] .heure .so, [data-heure="couchant"] .heure .cc, [data-heure="nuit"] .heure .lu { display: block; }
+.cabtag { position: absolute; left: 0; top: 0; z-index: 2; min-height: 40px; padding: 0 14px; border: 0; border-radius: 20px; background: rgba(7,22,41,.78); color: #fff; cursor: pointer; font: 800 16px/1 var(--display); letter-spacing: .03em; white-space: nowrap; }
+.cabtag:hover, #btnCab[aria-pressed="true"] { background: var(--coeur); }
+@media (min-width: 861px) { .heure { right: calc(var(--pw) + 92px); top: 24px; } }
+@media (max-width: 860px) { .chap button { padding: 0 9px; font-size: 14px; } .heure span { display: none; } .heure { padding: 0 11px; } }

@@ -77,10 +77,10 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
 
   // le ciel flouté pour les reflets d'une mer agitée : petite copie de l'image avec ses réductions
   const skyRT = new THREE.WebGLRenderTarget(1024, 512, { type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, wrapS: THREE.RepeatWrapping, depthBuffer: false });
-  { const q = c0.quad, m = new THREE.ShaderMaterial({ uniforms: skyUniforms(), vertexShader: VS_QUAD, toneMapped: false, depthTest: false, fragmentShader: skyGLSL + `varying vec2 vUv; void main(){ float a = (vUv.x - .5) * 6.2831853, b = vUv.y * 1.5707963; vec3 c = skyAt(vec3(cos(b) * cos(a), max(sin(b), .004), cos(b) * sin(a))); gl_FragColor = vec4(min(c, vec3(6.)), 1.); }` });
-    q.material = m; renderer.setRenderTarget(skyRT); renderer.render(c0.scene, c0.cam); renderer.setRenderTarget(null); m.dispose(); }
+  const bakeSky = () => { const q = c0.quad, m = new THREE.ShaderMaterial({ uniforms: skyUniforms(), vertexShader: VS_QUAD, toneMapped: false, depthTest: false, fragmentShader: skyGLSL + `varying vec2 vUv; void main(){ float a = (vUv.x - .5) * 6.2831853, b = vUv.y * 1.5707963; vec3 c = skyAt(vec3(cos(b) * cos(a), max(sin(b), .004), cos(b) * sin(a))); gl_FragColor = vec4(min(c, vec3(6.)), 1.); }` });
+    q.material = m; renderer.setRenderTarget(skyRT); renderer.render(c0.scene, c0.cam); renderer.setRenderTarget(null); m.dispose(); }; bakeSky();
 
-  const U = Object.assign(skyUniforms(), {
+  const U = Object.assign(skyUniforms(), { lumM: { value: new THREE.Vector3(1, 1, 1) }, spC: { value: new THREE.Vector3(1, .92, .78) },
     sky2: { value: skyRT.texture }, nmap: { value: nmap }, ecume: { value: ecume }, time: { value: 0 }, flow: { value: 0 }, speed: { value: 1 }, sunDir: { value: sunDir }, camPos: { value: new THREE.Vector3() },
     sw: { value: SW.map(w => new THREE.Vector4(w.x, w.z, w.k, w.A * amp)) }, swPh: { value: SW.map(() => 0) }, swQ: { value: SW.map(w => w.q) },
     d0: { value: null }, d1: { value: null }, n0: { value: null }, n1: { value: null }, o0: { value: 0 }, o1: { value: 0 }, L0: { value: c0.L }, L1: { value: c1.L },
@@ -109,7 +109,7 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
     fragmentShader: skyGLSL + `
     #include <packing>
     precision highp sampler2D;
-    uniform sampler2D sky2, nmap, ecume, n0, n1, refl, shMap; uniform float time, flow, o0, o1, L0, L1, reflOn, shOn, speed; uniform vec3 sunDir, camPos, deep, scatter; uniform mat4 boatInv, reflM, shM;
+    uniform sampler2D sky2, nmap, ecume, n0, n1, refl, shMap; uniform vec3 lumM, spC; uniform float time, flow, o0, o1, L0, L1, reflOn, shOn, speed; uniform vec3 sunDir, camPos, deep, scatter; uniform mat4 boatInv, reflM, shM;
     varying vec3 vW; varying vec2 vP; varying vec2 vS; varying float vH; varying float vNear;
     ${HULL}
     vec3 skyB(vec3 d, float lod){ return textureLod(sky2, vec2(atan(d.z, d.x) * .15915494 + .5, asin(clamp(d.y, 0., 1.)) * .63661977), lod).rgb; }
@@ -148,9 +148,9 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
       vec3 body = deep * (.55 + .75 * ndl * sh) + scatter * (hgt * hgt * (.35 + 1.5 * sss) + .16) * (.35 + .65 * sh);
       body += vec3(.020, .165, .170) * turb * speed * (.25 + .5 * ec.g) * (.4 + .6 * sh);       // eau brassée, pleine de bulles
       vec3 H = normalize(V + sunDir); float nh = max(dot(N, H), 0.), a2 = mix(.0035, .035, smoothstep(5., 700., dist)), c2 = nh * nh, D = exp((c2 - 1.) / (a2 * c2)) / (a2 * c2 * c2);
-      float Fs = .02 + .98 * pow(1. - max(dot(V, H), 0.), 5.); vec3 spec = vec3(1., .92, .78) * min(D * Fs * .55 / max(4. * cosT, .12), 9.) * sh * ndl;
+      float Fs = .02 + .98 * pow(1. - max(dot(V, H), 0.), 5.); body *= lumM; vec3 spec = spC * min(D * Fs * .55 / max(4. * cosT, .12), 9.) * sh * ndl;
       vec3 col = mix(body, rf, F) + spec * (1. - fo);
-      vec3 fcol = vec3(.88, .92, .95) * (.46 + .74 * ndl * sh) * (.80 + .20 * e2.b); col = mix(col, fcol, fo * .94);
+      vec3 fcol = vec3(.88, .92, .95) * (.46 + .74 * ndl * sh) * (.80 + .20 * e2.b) * mix(lumM, vec3(dot(lumM, vec3(.333))), .3) * (lumM.x < .2 ? 1.8 : lumM.x < .9 ? 1.45 : 1.); col = mix(col, fcol, fo * .94);
       vec3 hz = skyB(normalize(vec3(-V.x, .022, -V.z)), 2.); col = mix(col, hz, 1. - exp(-dist * dist / 3.4e7));
       gl_FragColor = vec4(col, 1.);
       #include <tonemapping_fragment>
@@ -167,11 +167,11 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
   // embruns : gouttes lancées par l'étrave, plus nombreuses quand elle retombe dans la vague
   const NS = mobile ? 260 : 700, seed = new Float32Array(NS * 4), pz = new Float32Array(NS * 3); for (let i = 0; i < NS * 4; i++) seed[i] = Math.random();
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pz, 3)); sg.setAttribute('sd', new THREE.BufferAttribute(seed, 4));
-  const sm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { time: U.time, force: { value: .5 }, px: { value: 800 }, bow: { value: 0 }, spd: { value: 9 }, sunDir: { value: sunDir } },
+  const sm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { lumM: U.lumM, time: U.time, force: { value: .5 }, px: { value: 800 }, bow: { value: 0 }, spd: { value: 9 }, sunDir: { value: sunDir } },
     vertexShader: `attribute vec4 sd; uniform float time, force, px, bow, spd; varying float vA; void main(){ float life = .7 + sd.x * .8, a = fract(time / life + sd.y), t = a * life, side = sd.z < .5 ? -1. : 1., z0 = 10.6 - sd.w * sd.w * 7.5, s = fract(sd.x * 17.3 + sd.y * 9.1);
       float pw = force * (.45 + .75 * s); vec3 p = vec3(side * (.45 + (10.9 - z0) * .24), ${SEA_Y.toFixed(2)} + bow + .15, z0); p += vec3(side * (1.2 + 2.2 * s) * (.5 + pw), (1.0 + 3.9 * fract(sd.y * 31.7)) * pw, -spd * .55) * t; p.y -= 4.9 * t * t * .8;
       vA = smoothstep(0., .08, a) * (1. - a) * clamp(force * 1.2, 0., 1.) * step(fract(sd.w * 53.1), .25 + force); vec4 q = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * q; gl_PointSize = min(px * (.05 + .22 * a * (.4 + s)) / -q.z, 90.); }`,
-    fragmentShader: `varying float vA; void main(){ vec2 c = gl_PointCoord - .5; float d = dot(c, c) * 4.; if (d > 1.) discard; gl_FragColor = vec4(vec3(.93, .96, 1.), vA * .5 * (1. - d) * (1. - d));
+    fragmentShader: `uniform vec3 lumM; varying float vA; void main(){ vec2 c = gl_PointCoord - .5; float d = dot(c, c) * 4.; if (d > 1.) discard; gl_FragColor = vec4(vec3(.93, .96, 1.) * lumM, vA * .5 * (1. - d) * (1. - d));
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }` });
@@ -193,7 +193,7 @@ export function createSea({ renderer, scene, rig, sun, sunDir, skyGLSL, skyUnifo
   const clip = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   const inv = new THREE.Matrix4(); let lastT = -1, bowPrev = 0, force = .4;
-  return { mesh, U, spray, quality: { reflect: true, fft: true },
+  return { mesh, U, spray, setLight(m, s) { U.lumM.value.set(...m); U.spC.value.set(...s); bakeSky(); }, quality: { reflect: true, fft: true },
     update(t, flow, speed, camera, hide, { calm = false, still = false } = {}) {
       camera.getWorldPosition(U.camPos.value); mesh.position.x = U.camPos.value.x; mesh.position.z = U.camPos.value.z;
       U.time.value = t % 3600; U.flow.value = flow % 1000; U.speed.value = Math.min(1, speed / 7); U.plough.value = Math.min(1, speed / 8);

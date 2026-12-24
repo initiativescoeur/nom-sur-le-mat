@@ -35,12 +35,14 @@
       <button type="button" id="btnFlip" title="Passer de l'autre côté du mât"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg><span id="flipTxt">Tribord</span></button>
       <button type="button" id="btnOver" title="Vue d'ensemble du bateau"><svg viewBox="0 0 24 24"><path d="M12 3v15M12 3 6 16h6M12 6l6 10h-6M3 19c3 2 15 2 18 0"/></svg><span>Bateau</span></button>
       <button type="button" id="btnCk" title="Les noms du cockpit, sous les yeux de Violette"><svg viewBox="0 0 24 24"><path d="M5 20h14M7 20v-6a5 5 0 0 1 10 0v6"/><path d="M9 9V5h6v4"/></svg><span id="ckTxt">Cockpit</span></button>
+      <button type="button" id="btnCab" title="La cabine de Violette"><svg viewBox="0 0 24 24"><path d="M3 19V8M3 15h18v4M21 15v-2a3 3 0 0 0-3-3h-8v5"/><circle cx="6.5" cy="11.5" r="1.5"/></svg><span>Cabine</span></button>
       <button type="button" id="btnSurvol" title="Vol de drone autour du bateau, puis retour sur le nom"><svg viewBox="0 0 24 24"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/></svg><span>Survol</span></button>
       <button type="button" id="btnIn" aria-label="Zoomer">+</button>
       <button type="button" id="btnOut" aria-label="Dézoomer">−</button>
     </div>
-    <div class="chap" id="chap" role="group" aria-label="Aller à"><button type="button" aria-pressed="true">Le bateau</button><button type="button" aria-pressed="false">Le mât</button><button type="button" aria-pressed="false">Le cockpit</button></div>
-    <div class="ckcredit" id="ckCredit" hidden>Le vrai cockpit : scan d'Ulysse Nizet (CC BY 4.0), modifié pour ce site · portraits peints de Jef Aérosol</div>
+    <div class="chap" id="chap" role="group" aria-label="Aller à"><button type="button" aria-pressed="true">Le bateau</button><button type="button" aria-pressed="false">Le mât</button><button type="button" aria-pressed="false">Le cockpit</button><button type="button" aria-pressed="false">La cabine</button></div>
+    <button class="heure" id="btnHeure" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="so" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/><path class="cc" d="M3 18h18M6 14a6 6 0 0 1 12 0M12 3v3M4 7l2 2M20 7l-2 2M7 22h10"/><path class="lu" d="M20 14.5A8.5 8.5 0 1 1 9.5 4 7 7 0 0 0 20 14.5Z"/></svg><span id="heureTxt">Jour</span></button>
+    <div class="ckcredit" id="ckCredit" hidden>Le vrai bateau : scans d'Ulysse Nizet (CC BY 4.0), modifié pour ce site · portraits peints de Jef Aérosol</div>
       <div class="hint" id="hint">Glisse pour monter le long du mât · ⇆ pour tourner autour</div>
     <div class="pickbar" id="pickbar" hidden><b>Choisis ta place</b><span>Touche une case libre <i class="free"></i></span></div>
   </div>
