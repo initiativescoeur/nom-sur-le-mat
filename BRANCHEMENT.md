@@ -159,9 +159,14 @@ puis ouvrir http://localhost:8000.
 ## Démarrage rapide (24 décembre, après-midi)
 
 - **Ordre** : ciel, mer, modèle et données partent en même temps (`DEPART` dans `app.js`) ; cockpit, portraits et sons attendent que le bateau navigue. `console` → « chargement (ms) » donne le temps de chaque étape.
-- **Image d'attente** : `assets/attente-*.webp`, première vue du film, affichée tout de suite. À refaire si la décoration ou l'ouverture change (`outils-scan/affiche.py`).
 - **Modèle** : `assets/imoca.glb` est allégé par `outils-scan/alleger_glb.py` (4,5 → 2,5 Mo) ; `imoca-glb.js` en est la copie en texte, à régénérer avec lui.
 - **Ciel** : `ciel-base.jpg` + `ciel-gain.jpg`, recomposés par la carte graphique.
 - **Rideau** (`preparer`) : il ne se lève que lorsque tout est prêt ; un clic fait trop tôt est gardé puis rejoué.
 - `<html data-bin="js">` : pour un hébergeur qui refuse les `.glb` et `.bin`.
 - **Avant chaque mise en ligne** : `python3 outils-scan/numeroter.py` (numérote `app.js`, `style.css`… pour éviter le mélange avec d'anciens fichiers gardés par le navigateur).
+
+## Ouverture en 4,2 secondes (26 décembre)
+
+- Plan large → pan → nom sur le mât (`poseOuverture`). Le nom d'arrivée (`OUV_NOM`) est choisi là où le mât est le plus rempli.
+- Le même mouvement existe en film (`assets/ouverture-*.mp4`) : il joue pendant que la 3D se charge, puis la 3D prend la suite sur la même vue. Si la lecture automatique est refusée, la 3D fait elle-même le mouvement.
+- **À refaire dès que les noms du mât, la décoration ou le mouvement changent**, sinon le film et la 3D ne coïncident plus : `python3 outils-scan/ouverture.py . films`, puis compresser (`ffmpeg … -crf 31`) ; la première image de chaque film sert d'image d'attente (`attente-*.webp`).
