@@ -2,8 +2,8 @@
    Mât 3D interactif (modèle réel du bateau), plan des places, parcours de don, base de la générosité. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createSea, swellAt, SEA_Y } from './mer.js?v=e713473a';
-import { createScan } from './scan.js?v=e713473a';
+import { createSea, swellAt, SEA_Y } from './mer.js?v=91a3be46';
+import { createScan } from './scan.js?v=91a3be46';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), stage = $('stage'), canvas = $('gl');
@@ -30,7 +30,7 @@ const avance = (() => { const P = {}, bar = $('loadBar'); return (k, f, w) => { 
 const DEB = Object.create(null), jalon = k => { DEB[k] = Math.round(performance.now()); };
 const enTexte = document.documentElement.dataset.bin === 'js';          // hébergeur qui refuse les fichiers binaires : copies encodées en texte
 const b64buf = b => { const t = atob(b), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u.buffer; };
-const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js?v=e713473a')).default); };
+const lireGLB = async () => { if (!enTexte) try { const r = await fetch('assets/imoca.glb'); if (r.ok) { const b = await r.arrayBuffer(); if (new Uint32Array(b, 0, 1)[0] === 0x46546C67) return b; } } catch (e) {} return b64buf((await import('./assets/imoca-glb.js?v=91a3be46')).default); };
 const lireImg = u => new Promise((ok, non) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => ok(i)); i.onerror = () => non(new Error(u)); i.src = u; });
 const DEPART = { ciel: Promise.all([lireImg('assets/ciel-base.jpg'), lireImg('assets/ciel-gain.jpg')]).catch(() => null), wn: lireImg('assets/waternormals.png'), ecume: lireImg('assets/ecume.webp'),
   bateau: lireGLB().then(b => { avance('bateau', 0.7); return new GLTFLoader().parseAsync(b, ''); }), pano: getJSON('cockpit360/cockpit360.json').catch(() => null) };
@@ -2713,7 +2713,21 @@ function leaveLanding(to) { landingSpin = false; nav.cy = nav.el = undefined; st
   const tk = token; if (to) to(); if (ck.on && token === tk) { nav.s = nav.ts; nav.th = nav.tth; nav.d = nav.td; leaveCockpit(); } }
 // intro : plan large sur le bateau qui navigue, puis un cycle : un nom à bâbord, un nom du portrait bâbord du cockpit,
 // un nom à tribord (en passant par l'arrière du foc), un nom du portrait tribord ; et on recommence avec d'autres noms
-const OUVERTURE = (V = (x, y, z) => new THREE.Vector3(x, y, z), WIDE = isMobile() ? 46 : 44) => [{ p: V(10.5, 2.6, -13), t: V(0, 3.6, 1), u: WUP.clone(), f: 44 }, { p: V(11, 2.3, 3), t: V(0, 3.8, 5), u: WUP.clone(), f: 44 }, { p: V(10, 3.4, 22), t: V(0, 7, 3), u: WUP.clone(), f: 42 }, navPose(12, 1.35, WIDE)];
+/* ouverture (4,2 s) : le bateau en plan large, puis on fond sur le mât en tournant un peu, jusqu'à un nom. Le même mouvement existe en film
+   (assets/ouverture-*.mp4, fabriqué par outils-scan/ouverture.py) : il joue pendant que la 3D se charge, et la 3D prend la suite sur la même vue. */
+const OUV_MS = 4200, OUV_NOM = (() => {             // le nom d'arrivée : colonne du milieu, là où le mât est le plus rempli (entre 4 et 16 m)
+  const plein = new Int16Array(NR + 12), noms = D.filter(o => o.slot >= 0 && !o.local && !isCk(o) && dec(o.slot).f === 0); for (const o of noms) plein[dec(o.slot).row]++;
+  let b = null, m = -1; for (const o of noms) { const { row, col } = dec(o.slot), h = rowS(row), l = o.p.length + o.n.length; if (o.perso >= 0 || col !== 1 || h < 4 || h > 16 || l > 16) continue;
+    let q = 0; for (let k = -6; k <= 6; k++) q += (plein[row + k] || 0) * (7 - Math.abs(k)); if (q > m) { m = q; b = o; } }
+  return b; })();
+function poseOuverture(x) {                            // x de 0 à 1 ; déjà en mouvement au départ, arrivée en douceur
+  const m = isMobile(), sT = OUV_NOM ? rowS(dec(OUV_NOM.slot).row) : 9.5, e = 0.4 * (x * x * x - 2 * x * x + x) + 3 * x * x - 2 * x * x * x, u = Math.min(1, e * 1.12), t = u * u * (3 - 2 * u);
+  return { s: lerp(12, sT, t), th: 0.95 * Math.pow(1 - e, 1.15), d: Math.exp(lerp(Math.log(m ? 46 : 44), Math.log(m ? 0.5 : 0.72), e)) };
+}
+const poserOuverture = x => { const q = poseOuverture(x); nav.cy = 12; nav.el = -0.15; nav.s = nav.ts = q.s; nav.th = nav.tth = q.th; nav.d = nav.td = q.d; dirty = true; };
+const ouverture3D = my => new Promise(res => { const t0 = performance.now(); nav.auto = true; (function st(now) { if (my !== token) return res(false); const x = clamp((now - t0) / OUV_MS, 0, 1); poserOuverture(x);
+  if (x >= 1) { nav.auto = false; return res(true); } requestAnimationFrame(st); })(t0); });
+let filmVu = false;                                    // vrai si le film a déjà amené le visiteur devant le nom
 async function introLoop(go = -1) {
   const my = ++token, WIDE = isMobile() ? 46 : 44, TAU = Math.PI * 2;
   const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -2725,10 +2739,10 @@ async function introLoop(go = -1) {
   const hold = async () => { await sleep(3400); $('spot').classList.remove('show'); spotSlot = -1; spotCk = -1; dirty = true; return live(); };
   if (go >= 0) loadPano(); const chap = k => document.querySelectorAll('#chap button').forEach((b, i) => b.setAttribute('aria-pressed', i === k)); chap(Math.max(0, go));
   nav.cy = 12; nav.el = -0.15;                        // plan large : on vise la coque et les voiles, horizon dans le cadre
-  if (go < 0) { nav.auto = false; nav.s = nav.ts = 12; nav.th = nav.tth = 0.95; nav.d = nav.td = WIDE * 1.25; dirty = true; }
-  // ouverture : au ras de l'eau le long de la coque, on double l'étrave, puis le bateau entier se découvre
-  if (go < 0) { nav.th = nav.tth = 1.35; nav.d = nav.td = WIDE; } const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  if (go < 0 && !reduce && !await flyPath(OUVERTURE(), 10500, my, true) || !live()) return;
+  const V = (x, y, z) => new THREE.Vector3(x, y, z); let ouvert = false;
+  const montrer = o => { spotSlot = o.slot; spotWhole = false; $('spotTxt').textContent = label(o); $('spot').classList.add('show'); dirty = true; return hold(); };
+  if (go < 0) { const vu = filmVu; filmVu = false; if (vu || reduce) poserOuverture(1); else if (!await ouverture3D(my) || !live()) return;
+    if (OUV_NOM) { chap(1); ouvert = true; if (!await montrer(OUV_NOM)) return; } }
   if (go === 0) {                                     // « Le bateau » : tour au large, puis le cycle reprend
     if (ck.on) { if (!await leaveCockpitVia([{ p: V(6, 5, -18), t: V(0, 4, -3), u: WUP.clone(), f: BASE_FOV }], [12, 0.2, WIDE], 5200, my) || !live()) return; }
     else if (Math.cos(nav.th) < 0 && nav.d < 6) { if (!await flyKeys([...stbOut(0, nav.s, nav.th, nav.d), [7.5, 12, near(4.4, nav.th), WIDE]], my) || !live()) return; }
@@ -2745,15 +2759,14 @@ async function introLoop(go = -1) {
         if (!await leaveCockpitVia([{ p: new THREE.Vector3(0, 6.5, -20), t: new THREE.Vector3(0, 3, -5), u: WUP.clone(), f: BASE_FOV }], [sM, -0.5, 16], 3800, my) || !live()) return false;
         if (!await flyKeys([[0, nav.s, nav.th, nav.d], [2.6, lerp(nav.s, sT, 0.6), -0.15, 6], [5.0, sT, 0, dT]], my) || !live()) return false; }
     } else if (f === 0) {                             // depuis le plan large, côté bâbord (loin du foc)
-      const thW = near(0.55, nav.th);
-      if (!await flyKeys([[0, nav.s, nav.th, nav.d], [4.2, 12, thW, WIDE * 0.95]], my) || !live()) return false;
-      if (!await flyKeys([[0, nav.s, nav.th, nav.d], [2.6, lerp(nav.s, sT, 0.6), lerp(nav.th, near(0, thW), 0.7), 9], [5.4, sT, near(0, thW), dT]], my) || !live()) return false;
+      const thW = near(0.55, nav.th), pres = Math.abs(nav.th - thW) < 1;
+      if (!pres && (!await flyKeys([[0, nav.s, nav.th, nav.d], [2.6, 12, thW, Math.max(16, nav.d * 0.8)]], my) || !live())) return false;
+      if (!await flyKeys([[0, nav.s, nav.th, nav.d], [4.2, sT, near(0, thW), dT]], my) || !live()) return false;
     } else {                                          // depuis le plan large, côté tribord : tour par l'arrière
       const thE = near(Math.PI, nav.th + 1);
       if (!await flyKeys([[0, nav.s, nav.th, nav.d], [3.4, lerp(nav.s, sT, 0.5), thE + STB_SLOT[0][0] + 0.3, 20], ...stbIn(6.2, sT, thE, dT)], my) || !live()) return false;
     }
-    spotSlot = o.slot; spotWhole = false; $('spotTxt').textContent = label(o); $('spot').classList.add('show'); dirty = true;
-    return hold();
+    return montrer(o);
   }
   async function ckName(k) {                          // le portrait k du cockpit (0 = bâbord, 1 = tribord), puis un nom dessus
     if (loadPano()) await Promise.race([pano.loading, sleep(12000)]); if (!live()) return false; chap(2); const v = ckViewPanel(k);
@@ -2773,7 +2786,8 @@ async function introLoop(go = -1) {
     for (const i of [0, 3]) { ckTurn(cabView(CAB_PTS[i][2], CAB_PTS[i][1], 60)); await sleep(4200); if (!live()) return false; } return true; }
   if (go === 3 && !await cabTour()) return;
   while (live()) {
-    if (!await mastName(0) || !await ckName(0) || !await mastName(1) || !await ckName(1) || (!isMobile() && !await cabTour())) return;
+    const deja = ouvert; ouvert = false;
+    if ((!deja && !await mastName(0)) || !await ckName(0) || !await mastName(1) || !await ckName(1) || (!isMobile() && !await cabTour())) return;
   }
 }
 document.querySelectorAll('#chap button').forEach((b, i) => b.onclick = () => { token++; stopAuto(); camOverride = null; landingSpin = true; spotSlot = spotCk = -1; $('spot').classList.remove('show'); setTimeout(() => introLoop(i), 30); });
@@ -2855,11 +2869,15 @@ async function preparer() {
 const accueil = !location.hash;
 raccorder = mergeScan(); await preparer();                    // le contrôle se fait de jour ; l'heure du visiteur est posée ensuite
 { const q = new URLSearchParams(location.search).get('heure') || CFG.heure || 'auto'; app.dataset.heure = 'jour'; setHeure(HEURES[q] ? q : heureAuto()); }
-if (accueil) { nav.cy = 12; nav.el = -0.15; nav.s = nav.ts = 12; nav.d = nav.td = 44; nav.th = nav.tth = 1.35; if (!reduce) { const o = OUVERTURE()[0]; camOverride = { p: o.p, t: o.t, u: o.u, f: o.f }; } }
-for (let i = 0; i < 2; i++) { clock0 = lastFrame = performance.now(); dirty = true; frame(performance.now(), true); await new Promise(r => setTimeout(r, 0)); }
-jalon('image'); camOverride = null; avance('gpu', 1); clock0 = lastFrame = performance.now();
+/* le film d'ouverture : s'il joue, on le laisse finir (sauf clic) ; s'il n'a pas pu partir, la 3D fait elle-même le mouvement */
+const film = $('film'), filmJoue = () => !!film && !reduce && !film.error && film.currentTime > 0.03 && (film.ended || !film.paused);
+filmVu = accueil && filmJoue(); if (accueil) poserOuverture(filmVu || reduce ? 1 : 0);
+for (let i = 0; i < (filmVu ? 4 : 2); i++) { clock0 = lastFrame = performance.now(); dirty = true; frame(performance.now(), true); await new Promise(r => setTimeout(r, 0)); }
+jalon('image'); avance('gpu', 1);
+if (filmVu) { const fin = performance.now() + OUV_MS + 1500; while (!film.ended && !window.__clic && performance.now() < fin) await sleep(30); jalon('film'); dirty = true; frame(performance.now(), true); }
+camOverride = null; avance('gpu', 1); clock0 = lastFrame = performance.now();
 if (accueil) showLanding(); else fromHash();
 requestAnimationFrame(frame);
-requestAnimationFrame(() => requestAnimationFrame(() => { $('loading').classList.add('done'); jalon('rideau'); app.dataset.pret = 1; setTimeout(() => { app.dataset.fini = 1; }, 1000); const c = window.__clic; window.__clic = null; document.removeEventListener('click', window.__garde, true); if (c && c.isConnected) c.click(); console.info('chargement (ms)', JSON.stringify(DEB)); }));
+requestAnimationFrame(() => requestAnimationFrame(() => { $('loading').classList.add('done'); if (film) setTimeout(() => film.remove(), 1200); jalon('rideau'); app.dataset.pret = 1; setTimeout(() => { app.dataset.fini = 1; }, 1000); const c = window.__clic; window.__clic = null; document.removeEventListener('click', window.__garde, true); if (c && c.isConnected) c.click(); console.info('chargement (ms)', JSON.stringify(DEB)); }));
 setTimeout(loadPano, accueil ? 1800 : 300); setTimeout(lireSons, 6000);
-window.__dbg = {}; window.__mat = { DEB, camPos: () => camera.position.toArray(), setHeure, hauteurSoleil, enterCabin, get cab() { return cab; }, loadCabin, DS, LIVE, RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };
+window.__dbg = {}; window.__mat = { DEB, poserOuverture, OUV_NOM, dessiner: t => { dirty = true; frame(t, true); }, camPos: () => camera.position.toArray(), setHeure, hauteurSoleil, enterCabin, get cab() { return cab; }, loadCabin, DS, LIVE, RENDU, mesureRendu, get scan() { return scan; }, loadPano, LQ, wproj, navPose, survol, camera, rig, boat, THREE, nav, D, owner, dec, enc, rowS, travel, tour, startDon, pickAt, screenRect, tiles, renderer, ck, ckTurn, ckViewPanel, ckPanels, makeCard, openSocial, pano, ckEye, get dirty() { return dirty; }, set dirty(v) { dirty = v; } };

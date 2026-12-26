@@ -25,14 +25,13 @@ a { color: var(--ciel); }
 .veil { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(7,22,41,.45) 0, rgba(7,22,41,0) 14%, rgba(7,22,41,0) 78%, rgba(7,22,41,.4) 100%); }
 /* image d'attente : la première vue du film, qui glisse lentement (animée par le navigateur, donc fluide même pendant le chargement) */
 .app:not([data-fini]) .stage { isolation: isolate; }
-.loading { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: #2c5b86; transition: opacity .9s; }
-.loading .aff { position: absolute; inset: 0; background: url(assets/attente-jour.webp) center / cover; animation: derive 14s linear both; will-change: transform; }
+.loading { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: #2c5b86; transition: opacity .45s; }
+.loading .aff { position: absolute; inset: 0 0 0 var(--decale, 0px); background: url(assets/attente-jour.webp) center / cover; }
+.loading .aff video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 [data-attente=couchant] .loading .aff { background-image: url(assets/attente-couchant.webp); } [data-attente=nuit] .loading .aff { background-image: url(assets/attente-nuit.webp); }
-@media (max-aspect-ratio: 1/1) { .loading .aff { background-image: url(assets/attente-jour-m.webp); } [data-attente=couchant] .loading .aff { background-image: url(assets/attente-couchant-m.webp); } [data-attente=nuit] .loading .aff { background-image: url(assets/attente-nuit-m.webp); } }
-@keyframes derive { from { transform: scale(1.001); } to { transform: scale(1.12) translateX(-1.6%); } }
-@media (prefers-reduced-motion: reduce) { .loading .aff { animation: none; } }
+@media (max-width: 860px) { .loading .aff { background-image: url(assets/attente-jour-m.webp); } [data-attente=couchant] .loading .aff { background-image: url(assets/attente-couchant-m.webp); } [data-attente=nuit] .loading .aff { background-image: url(assets/attente-nuit-m.webp); } }
 .loading .bar { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: rgba(255,255,255,.18); } .loading .bar i { display: block; height: 100%; background: #e1202e; transform-origin: 0 0; transform: scaleX(.02); transition: transform .4s; }
-.loading.done { opacity: 0; pointer-events: none; } .loading.done .aff { animation-play-state: paused; }
+.loading.done { opacity: 0; pointer-events: none; }
 button.attend { opacity: .65; }
 .spin { width: 40px; height: 40px; border-radius: 50%; border: 4px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -723,3 +722,7 @@ a.dn:hover { color: var(--ciel); }
 .cabtag:hover, #btnCab[aria-pressed="true"] { background: var(--coeur); }
 @media (min-width: 861px) { .heure { right: calc(var(--pw) + 92px); top: 24px; } }
 @media (max-width: 860px) { .chap button { padding: 0 9px; font-size: 14px; } .heure span { display: none; } .heure { padding: 0 11px; } }
+
+@media (min-width: 861px) { .app { --decale: calc(-24px - var(--pw)); } }      /* l'image et le film sont centrés, comme la 3D, sur la zone libre à gauche du panneau */
+
+#film::-webkit-media-controls, #film::-webkit-media-controls-start-playback-button { display: none !important; }

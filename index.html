@@ -9,13 +9,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="style.css?v=e713473a">
+<link rel="stylesheet" href="style.css?v=91a3be46">
 <script>/* avant tout le reste : l'heure à Lorient choisit l'image d'attente, et un clic trop rapide est gardé pour plus tard */
 (function(){var d=new Date(),q=/[?&]heure=(\w+)/.exec(location.search),j=(d-Date.UTC(d.getUTCFullYear(),0,1))/864e5,B=2*Math.PI*(j-81)/365,c=23.45*Math.sin(B)*Math.PI/180,e=9.87*Math.sin(2*B)-7.53*Math.cos(B)-1.5*Math.sin(B),h=(d.getUTCHours()*60+d.getUTCMinutes()+e-13.6)/4-180,a=47.7*Math.PI/180,s=Math.asin(Math.sin(a)*Math.sin(c)+Math.cos(a)*Math.cos(c)*Math.cos(h*Math.PI/180))*180/Math.PI;
 document.documentElement.dataset.attente=q&&/^(jour|couchant|nuit)$/.test(q[1])?q[1]:s>7?'jour':s>-6?'couchant':'nuit';
 window.__garde=function(ev){var b=ev.target.closest&&ev.target.closest('button');if(b){window.__clic=b;b.classList.add('attend');ev.preventDefault();ev.stopPropagation();}};document.addEventListener('click',window.__garde,true);})();</script>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
-<link rel="modulepreload" href="./vendor/three.module.min.js"><link rel="modulepreload" href="./mer.js?v=e713473a"><link rel="modulepreload" href="./scan.js?v=e713473a">
+<link rel="modulepreload" href="./vendor/three.module.min.js"><link rel="modulepreload" href="./mer.js?v=91a3be46"><link rel="modulepreload" href="./scan.js?v=91a3be46">
 <link rel="preload" as="fetch" crossorigin href="assets/imoca.glb"><link rel="preload" as="fetch" crossorigin href="data/donateurs.json"><link rel="preload" as="image" href="assets/ciel-base.jpg"><link rel="preload" as="image" href="assets/ciel-gain.jpg">
 </head>
 <body>
@@ -23,7 +23,8 @@ window.__garde=function(ev){var b=ev.target.closest&&ev.target.closest('button')
 <script>if(location.hash)document.getElementById("app").dataset.view="home"</script>
   <div class="stage" id="stage">
     <canvas id="gl" aria-label="Le mât d'Initiatives-Cœur en 3D, couvert de noms de donateurs"></canvas>
-    <div class="loading" id="loading"><div class="aff"></div><div class="bar" role="progressbar" aria-label="Chargement du bateau"><i id="loadBar"></i></div></div>
+    <div class="loading" id="loading"><div class="aff"><video id="film" muted playsinline autoplay preload="auto" disablepictureinpicture tabindex="-1" aria-hidden="true"></video></div><div class="bar" role="progressbar" aria-label="Chargement du bateau"><i id="loadBar"></i></div></div>
+    <script>(function(){var v=document.getElementById('film');if(location.hash||matchMedia('(prefers-reduced-motion: reduce)').matches){v.remove();return}v.muted=true;v.src='assets/ouverture-'+document.documentElement.dataset.attente+(matchMedia('(max-width: 860px)').matches?'-m':'')+'.mp4';var p=v.play();if(p)p.catch(function(e){if(e.name==='NotAllowedError')v.remove()})})()</script>
     <div class="veil"></div>
     <div class="spot" id="spot"><div class="lbl"><svg viewBox="0 0 32 30"><path d="M16 29 3 16C-1 12 0 4 7 2c4-1 7 1 9 4 2-3 5-5 9-4 7 2 8 10 4 14Z"/></svg><span id="spotTxt">Tu es ici</span></div></div>
     <div class="hover" id="hover"></div>
@@ -191,6 +192,6 @@ window.__garde=function(ev){var b=ev.target.closest&&ev.target.closest('button')
   <div id="dlgBody"></div>
 </div></div>
 
-<script type="module" src="app.js?v=e713473a"></script>
+<script type="module" src="app.js?v=91a3be46"></script>
 </body>
 </html>
